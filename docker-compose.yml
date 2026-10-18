@@ -3,7 +3,7 @@ version: '3.8'
 services:
   db:
     image: postgres:15-alpine
-    container_name: learnhub_db
+    container_name: onboardme_db
     restart: always
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -18,7 +18,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: learnhub_backend
+    container_name: onboardme_backend
     restart: always
     environment:
       - ConnectionStrings__DefaultConnection=Host=db;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
@@ -32,14 +32,14 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: learnhub_frontend
+    container_name: onboardme_frontend
     restart: always
     expose:
       - "3000"
 
   proxy:
     image: nginx:alpine
-    container_name: learnhub_proxy
+    container_name: onboardme_proxy
     restart: always
     ports:
       - "80:80"

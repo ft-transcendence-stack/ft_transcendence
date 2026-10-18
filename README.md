@@ -1,10 +1,10 @@
-# LearnHub - 42 Transcendence
+# OnBoardme - 42 Transcendence
 
-LearnHub is a lightweight internal knowledge and onboarding platform built for the 42 Transcendence project. It provides a centralized space to publish technical documentation, find information quickly, discuss topics with teammates, and manage a living knowledge base.
+OnBoardme is a lightweight internal knowledge and onboarding platform built for the 42 Transcendence project. It provides a centralized space to publish technical documentation, find information quickly, discuss topics with teammates, and manage a living knowledge base.
 
 ## Project Overview
 
-Documentation is often scattered across chats and documents, and new team members frequently ask the same setup questions. LearnHub solves this by providing:
+Documentation is often scattered across chats and documents, and new team members frequently ask the same setup questions. OnBoardme solves this by providing:
 * Centralized, searchable technical articles.
 * Real-time discussions and live article comments.
 * User profiles, friends, and online presence tracking.
@@ -12,7 +12,7 @@ Documentation is often scattered across chats and documents, and new team member
 
 ## Technical Stack
 
-LearnHub is built with a modern, API-first architecture:
+OnBoardme is built with a modern, API-first architecture:
 
 * **Frontend:** React + CSS Framework
 * **Backend:** ASP.NET Core Web API
