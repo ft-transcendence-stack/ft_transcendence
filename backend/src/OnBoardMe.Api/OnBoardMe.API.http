@@ -1,0 +1,14 @@
+@OnBoardMe.Api_HostAddress = http://localhost:5148
+
+### Health Check Endpoint
+GET {{OnBoardMe.Api_HostAddress}}/api/health
+Accept: application/json
+
+### Get All Articles
+GET {{OnBoardMe.Api_HostAddress}}/api/articles
+Accept: application/json
+
+### Get Article by ID
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/1
+Accept: application/json
+
