@@ -8,3 +8,4 @@ public enum AttachmentType
     Avatar = 0,
     ArticleAttachment = 1
 }
+

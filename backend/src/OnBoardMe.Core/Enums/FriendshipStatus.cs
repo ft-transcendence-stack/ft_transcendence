@@ -10,3 +10,4 @@ public enum FriendshipStatus
     Declined = 2,
     Blocked = 3
 }
+

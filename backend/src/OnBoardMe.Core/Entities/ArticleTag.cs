@@ -13,3 +13,4 @@ public class ArticleTag
 
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
+

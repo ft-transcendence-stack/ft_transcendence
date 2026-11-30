@@ -20,3 +20,4 @@ public class Notification : BaseEntity
     public string? RelatedEntityType { get; set; }
     public int? RelatedEntityId { get; set; }
 }
+

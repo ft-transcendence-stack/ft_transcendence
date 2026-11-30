@@ -51,3 +51,4 @@ public class FileAttachmentConfiguration : IEntityTypeConfiguration<FileAttachme
             .IsRequired();
     }
 }
+

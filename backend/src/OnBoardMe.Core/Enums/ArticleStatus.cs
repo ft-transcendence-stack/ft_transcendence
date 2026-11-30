@@ -9,3 +9,4 @@ public enum ArticleStatus
     Published = 1,
     Archived = 2
 }
+

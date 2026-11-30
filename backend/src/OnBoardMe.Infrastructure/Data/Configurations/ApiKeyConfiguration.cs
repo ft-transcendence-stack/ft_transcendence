@@ -41,3 +41,4 @@ public class ApiKeyConfiguration : IEntityTypeConfiguration<ApiKey>
             .IsRequired();
     }
 }
+

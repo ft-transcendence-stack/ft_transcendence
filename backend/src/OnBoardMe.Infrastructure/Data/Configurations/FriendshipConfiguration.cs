@@ -35,3 +35,4 @@ public class FriendshipConfiguration : IEntityTypeConfiguration<Friendship>
             .IsRequired();
     }
 }
+

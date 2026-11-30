@@ -16,3 +16,4 @@ public class Friendship : BaseEntity
 
     public FriendshipStatus Status { get; set; } = FriendshipStatus.Pending;
 }
+

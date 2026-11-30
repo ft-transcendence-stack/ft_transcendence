@@ -38,3 +38,4 @@ public class ChatMessageConfiguration : IEntityTypeConfiguration<ChatMessage>
             .IsRequired();
     }
 }
+

@@ -17,3 +17,4 @@ public class ChatMessage : BaseEntity
     public bool IsRead { get; set; }
     public DateTime? ReadAtUtc { get; set; }
 }
+

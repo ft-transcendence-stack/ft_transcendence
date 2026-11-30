@@ -12,3 +12,4 @@ public class Tag : BaseEntity
 
     public ICollection<ArticleTag> ArticleTags { get; set; } = new List<ArticleTag>();
 }
+

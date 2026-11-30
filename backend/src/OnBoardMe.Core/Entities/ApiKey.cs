@@ -16,3 +16,4 @@ public class ApiKey : BaseEntity
     public int OwnerId { get; set; }
     public User? Owner { get; set; }
 }
+

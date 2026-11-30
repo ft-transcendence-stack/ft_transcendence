@@ -13,3 +13,4 @@ public enum NotificationType
     FriendRequestAccepted = 5,
     SystemAlert = 6
 }
+

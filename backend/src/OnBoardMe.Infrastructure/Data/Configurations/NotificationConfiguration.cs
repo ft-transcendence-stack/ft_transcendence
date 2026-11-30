@@ -43,3 +43,4 @@ public class NotificationConfiguration : IEntityTypeConfiguration<Notification>
             .IsRequired();
     }
 }
+

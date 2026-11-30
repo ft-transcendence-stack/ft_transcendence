@@ -36,3 +36,4 @@ public class CategoryConfiguration : IEntityTypeConfiguration<Category>
             .IsRequired();
     }
 }
+

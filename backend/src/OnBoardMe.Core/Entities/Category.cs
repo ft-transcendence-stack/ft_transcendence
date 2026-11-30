@@ -13,3 +13,4 @@ public class Category : BaseEntity
 
     public ICollection<Article> Articles { get; set; } = new List<Article>();
 }
+
