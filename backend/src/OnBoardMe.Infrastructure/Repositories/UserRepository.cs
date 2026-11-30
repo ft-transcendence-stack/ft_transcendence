@@ -31,5 +31,15 @@ public class UserRepository : Repository<User>, IUserRepository
         return await _dbSet
             .AnyAsync(u => u.Email.ToLower() == email.ToLower(), cancellationToken);
     }
-}
 
+    public async Task<bool> ExistsByUsernameAsync(string username, CancellationToken cancellationToken = default)
+    {
+        return await _dbSet
+            .AnyAsync(u => u.Username.ToLower() == username.ToLower(), cancellationToken);
+    }
+
+    public async Task<int> CountAsync(CancellationToken cancellationToken = default)
+    {
+        return await _dbSet.CountAsync(cancellationToken);
+    }
+}

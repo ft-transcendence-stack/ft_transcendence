@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OnBoardMe.Core.Interfaces;
 using OnBoardMe.Infrastructure.Data;
 using OnBoardMe.Infrastructure.Repositories;
+using OnBoardMe.Infrastructure.Services;
 
 namespace OnBoardMe.Infrastructure;
 
@@ -28,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<IArticleRepository, ArticleRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddSingleton<IPasswordHasher, PasswordHasher>();
 
         return services;
     }

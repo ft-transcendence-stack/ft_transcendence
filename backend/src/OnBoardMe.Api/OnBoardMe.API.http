@@ -4,6 +4,60 @@
 GET {{OnBoardMe.Api_HostAddress}}/api/health
 Accept: application/json
 
+### Register First User (Becomes Admin)
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "adminUser",
+  "email": "admin@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Register Second User (Standard Member)
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "johnDoe",
+  "email": "john@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Register Duplicate Email (Expects 409 Conflict)
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "johnDoe2",
+  "email": "john@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Login User (Returns JWT Token)
+# @name login
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Login with Invalid Password (Expects 401 Unauthorized)
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@learnhub.local",
+  "password": "WrongPassword123!"
+}
+
+### Get Current User Profile (Protected - Paste Bearer Token)
+GET {{OnBoardMe.Api_HostAddress}}/api/auth/me
+Authorization: Bearer {{login.response.body.token}}
+Accept: application/json
+
 ### Get All Articles
 GET {{OnBoardMe.Api_HostAddress}}/api/articles
 Accept: application/json
@@ -11,4 +65,3 @@ Accept: application/json
 ### Get Article by ID
 GET {{OnBoardMe.Api_HostAddress}}/api/articles/1
 Accept: application/json
-
