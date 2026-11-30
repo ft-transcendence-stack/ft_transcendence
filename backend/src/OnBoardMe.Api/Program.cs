@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 using OnBoardMe.Api.Hubs;
 using OnBoardMe.Api.Middleware;
 using OnBoardMe.Infrastructure;
+using OnBoardMe.Infrastructure.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -54,5 +56,24 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<NotificationHub>("/hub/notifications");
+
+// Automatically apply EF Core migrations if database is accessible
+using (var scope = app.Services.CreateScope())
+{
+    var services = scope.ServiceProvider;
+    try
+    {
+        var context = services.GetRequiredService<OnBoardMeDbContext>();
+        if (context.Database.IsRelational())
+        {
+            await context.Database.MigrateAsync();
+        }
+    }
+    catch (Exception ex)
+    {
+        var logger = services.GetRequiredService<ILogger<Program>>();
+        logger.LogWarning(ex, "Could not apply database migrations on startup. Ensure PostgreSQL is running.");
+    }
+}
 
 app.Run();

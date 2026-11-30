@@ -10,6 +10,8 @@
 /backend/**/bin/
 /backend/**/obj/
 .local/
+.nuget/
+**/.nuget/
 
 # Local settings and secrets
 /backend/**/appsettings.Local.json

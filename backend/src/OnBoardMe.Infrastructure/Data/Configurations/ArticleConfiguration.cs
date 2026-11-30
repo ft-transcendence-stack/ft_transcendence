@@ -28,6 +28,12 @@ public class ArticleConfiguration : IEntityTypeConfiguration<Article>
 
         builder.HasIndex(a => a.Category);
 
+        builder.Property(a => a.Status)
+            .IsRequired();
+
+        builder.Property(a => a.ViewCount)
+            .HasDefaultValue(0);
+
         builder.Property(a => a.CreatedAtUtc)
             .IsRequired();
 
@@ -35,6 +41,10 @@ public class ArticleConfiguration : IEntityTypeConfiguration<Article>
             .WithMany(u => u.Articles)
             .HasForeignKey(a => a.AuthorId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(a => a.CategoryEntity)
+            .WithMany(c => c.Articles)
+            .HasForeignKey(a => a.CategoryId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }
-
