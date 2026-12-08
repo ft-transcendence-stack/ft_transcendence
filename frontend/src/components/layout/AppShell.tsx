@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Activity,
   ArrowLeftRight,
@@ -45,6 +45,8 @@ import {
 } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
+import { getCategoryLabel } from '@/api/articlesApi'
+import { FOCUS_ARTICLE_SEARCH_EVENT } from '@/lib/events'
 import { cn } from '@/lib/utils'
 
 export interface UserSession {
@@ -101,8 +103,10 @@ const notificationIcons = {
   'friend-request': UserPlus,
 }
 
-function deriveBreadcrumbs(pathname: string): string[] {
-  if (pathname === '/articles') return ['Knowledge Base']
+function deriveBreadcrumbs(pathname: string, activeCategory: string | null): string[] {
+  if (pathname === '/articles') {
+    return activeCategory ? ['Knowledge Base', getCategoryLabel(activeCategory)] : ['Knowledge Base']
+  }
   if (pathname === '/articles/new') return ['Knowledge Base', 'New Article']
   if (pathname.startsWith('/articles/')) {
     const id = pathname.slice('/articles/'.length)
@@ -157,12 +161,22 @@ function ConnectionIndicator({ status }: { status: UserSession['connectionStatus
 
 function CategoryTree({
   categories,
+  activeCategory,
   onSelectCategory,
 }: {
   categories: CategoryItem[]
+  activeCategory: string | null
   onSelectCategory: (categoryId: string) => void
 }) {
   const [openCategories, setOpenCategories] = useState<string[]>(['architecture', 'setup'])
+
+  const toggleExpanded = (categoryId: string) => {
+    setOpenCategories((current) =>
+      current.includes(categoryId)
+        ? current.filter((id) => id !== categoryId)
+        : [...current, categoryId],
+    )
+  }
 
   return (
     <div className="flex flex-col gap-0.5">
@@ -172,43 +186,70 @@ function CategoryTree({
       {categories.map((category) => {
         const isOpen = openCategories.includes(category.id)
         const hasChildren = Boolean(category.children?.length)
+        const isActive = activeCategory === category.id
 
         return (
           <div key={category.id}>
-            <button
-              type="button"
-              onClick={() => {
-                if (hasChildren) {
-                  setOpenCategories((current) =>
-                    isOpen ? current.filter((id) => id !== category.id) : [...current, category.id],
-                  )
-                } else {
-                  onSelectCategory(category.id)
-                }
-              }}
-              className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-              aria-expanded={hasChildren ? isOpen : undefined}
-            >
-              {isOpen && hasChildren ? (
-                <ChevronDown className="size-3.5 shrink-0" />
-              ) : (
-                <ChevronRight className="size-3.5 shrink-0" />
+            <div
+              className={cn(
+                'flex h-8 w-full items-center rounded-md transition-colors',
+                isActive
+                  ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50'
+                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
               )}
-              <span className="min-w-0 flex-1 truncate">{category.label}</span>
-              <span className="font-mono text-xs text-zinc-400">{category.articleCount}</span>
-            </button>
-            {isOpen &&
-              category.children?.map((child) => (
+            >
+              {hasChildren ? (
                 <button
                   type="button"
-                  key={child.id}
-                  onClick={() => onSelectCategory(child.id)}
-                  className="flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-md pr-2 pl-8 text-left text-[13px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                  onClick={() => toggleExpanded(category.id)}
+                  aria-expanded={isOpen}
+                  aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${category.label}`}
+                  className="flex h-8 w-6 shrink-0 cursor-pointer items-center justify-center pl-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
                 >
-                  <span className="truncate">{child.label}</span>
-                  <span className="font-mono text-[11px] text-zinc-400">{child.articleCount}</span>
+                  {isOpen ? (
+                    <ChevronDown className="size-3.5 shrink-0" />
+                  ) : (
+                    <ChevronRight className="size-3.5 shrink-0" />
+                  )}
                 </button>
-              ))}
+              ) : (
+                <span className="flex h-8 w-6 shrink-0 items-center justify-center pl-1 text-zinc-400">
+                  <ChevronRight className="size-3.5 shrink-0" />
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => onSelectCategory(category.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pr-2 text-left text-sm"
+              >
+                <span className="min-w-0 flex-1 truncate">{category.label}</span>
+                <span className="font-mono text-xs text-zinc-400">{category.articleCount}</span>
+              </button>
+            </div>
+            {isOpen &&
+              category.children?.map((child) => {
+                const isChildActive = activeCategory === child.id
+                return (
+                  <button
+                    type="button"
+                    key={child.id}
+                    onClick={() => onSelectCategory(child.id)}
+                    aria-current={isChildActive ? 'page' : undefined}
+                    className={cn(
+                      'flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-md pr-2 pl-8 text-left text-[13px] transition-colors',
+                      isChildActive
+                        ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50'
+                        : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
+                    )}
+                  >
+                    <span className="truncate">{child.label}</span>
+                    <span className="font-mono text-[11px] text-zinc-400">
+                      {child.articleCount}
+                    </span>
+                  </button>
+                )
+              })}
           </div>
         )
       })}
@@ -220,6 +261,7 @@ function SidebarContents({
   user,
   categories,
   pathname,
+  activeCategory,
   onSelectLink,
   onSelectCategory,
   onLogout,
@@ -227,6 +269,7 @@ function SidebarContents({
   user: UserSession
   categories: CategoryItem[]
   pathname: string
+  activeCategory: string | null
   onSelectLink: (path: string) => void
   onSelectCategory: (categoryId: string) => void
   onLogout?: () => void
@@ -297,7 +340,11 @@ function SidebarContents({
           })}
         </nav>
         <Separator className="my-3 bg-zinc-200 dark:bg-zinc-800" />
-        <CategoryTree categories={categories} onSelectCategory={onSelectCategory} />
+        <CategoryTree
+          categories={categories}
+          activeCategory={activeCategory}
+          onSelectCategory={onSelectCategory}
+        />
       </ScrollArea>
 
       <div className="shrink-0 border-t border-zinc-200 p-2 dark:border-zinc-800">
@@ -446,12 +493,36 @@ export function AppShell({
 }: AppShellProps) {
   const location = useLocation()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
+  const activeCategory =
+    location.pathname === '/articles' ? searchParams.get('category') : null
+
   const resolvedBreadcrumbs = useMemo(
-    () => breadcrumbs ?? deriveBreadcrumbs(location.pathname),
-    [breadcrumbs, location.pathname],
+    () => breadcrumbs ?? deriveBreadcrumbs(location.pathname, activeCategory),
+    [breadcrumbs, location.pathname, activeCategory],
   )
+
+  const handleFocusSearch = useCallback(() => {
+    setMobileNavOpen(false)
+    if (location.pathname === '/articles') {
+      window.dispatchEvent(new CustomEvent(FOCUS_ARTICLE_SEARCH_EVENT))
+    } else {
+      navigate('/articles', { state: { focusSearch: Date.now() } })
+    }
+  }, [location.pathname, navigate])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        handleFocusSearch()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [handleFocusSearch])
 
   const handleSelectLink = (path: string) => {
     setMobileNavOpen(false)
@@ -484,6 +555,7 @@ export function AppShell({
     user,
     categories,
     pathname: location.pathname,
+    activeCategory,
     onSelectLink: handleSelectLink,
     onSelectCategory: handleSelectCategory,
     onLogout,
@@ -558,7 +630,7 @@ export function AppShell({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => navigate('/articles')}
+              onClick={handleFocusSearch}
               className="hidden w-56 justify-start gap-2 bg-zinc-100/70 text-zinc-500 sm:flex lg:w-64 dark:bg-zinc-900"
             >
               <Search className="size-3.5" />
@@ -571,7 +643,7 @@ export function AppShell({
               variant="outline"
               size="icon-sm"
               className="sm:hidden"
-              onClick={() => navigate('/articles')}
+              onClick={handleFocusSearch}
               aria-label="Search"
             >
               <Search />

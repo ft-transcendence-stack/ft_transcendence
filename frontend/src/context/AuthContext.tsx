@@ -40,12 +40,36 @@ function mapCurrentUser(dto: CurrentUserDto): AuthUser {
   }
 }
 
+const IS_DEV_AUTH_BYPASS =
+  import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true'
+
+const DEV_BYPASS_USER: AuthUser = {
+  id: 1,
+  username: 'Yaman Alrifai',
+  email: 'yaman@onboardme.dev',
+  role: 'Admin',
+  avatarUrl: null,
+  isOnline: true,
+}
+
+const DEV_BYPASS_TOKEN = 'dev-bypass-token'
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => getStoredToken())
-  const [user, setUser] = useState<AuthUser | null>(null)
-  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(getStoredToken()))
+  const [token, setToken] = useState<string | null>(() =>
+    IS_DEV_AUTH_BYPASS ? DEV_BYPASS_TOKEN : getStoredToken(),
+  )
+  const [user, setUser] = useState<AuthUser | null>(() =>
+    IS_DEV_AUTH_BYPASS ? DEV_BYPASS_USER : null,
+  )
+  const [isLoading, setIsLoading] = useState<boolean>(() =>
+    IS_DEV_AUTH_BYPASS ? false : Boolean(getStoredToken()),
+  )
 
   useEffect(() => {
+    if (IS_DEV_AUTH_BYPASS) {
+      return
+    }
+
     const storedToken = getStoredToken()
     if (!storedToken) {
       return

@@ -5,6 +5,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { useAuth } from '@/context/useAuth'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { KnowledgeBasePage } from '@/pages/KnowledgeBasePage'
 import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
 import { PlaceholderPage } from '@/pages/PlaceholderPage'
@@ -92,17 +93,7 @@ export function App() {
 
           {/* Protected Workspace Routes inside AppShell */}
           <Route element={<ProtectedAppShell />}>
-            <Route
-              path="/articles"
-              element={
-                <PlaceholderPage
-                  title="Knowledge Base"
-                  description="Browse, search, filter, and sort internal engineering articles."
-                  slice="Slice 2"
-                  ticketIds={['FE-004', 'FE-007']}
-                />
-              }
-            />
+            <Route path="/articles" element={<KnowledgeBasePage />} />
             <Route
               path="/articles/new"
               element={
