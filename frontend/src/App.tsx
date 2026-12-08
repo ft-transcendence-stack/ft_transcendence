@@ -5,6 +5,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { useAuth } from '@/context/useAuth'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
 import { KnowledgeBasePage } from '@/pages/KnowledgeBasePage'
 import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
@@ -105,14 +106,15 @@ export function App() {
                 />
               }
             />
+            <Route path="/articles/:id" element={<ArticleReaderPage />} />
             <Route
-              path="/articles/:id"
+              path="/articles/:id/edit"
               element={
                 <PlaceholderPage
-                  title="Article Reader"
-                  description="Read markdown documentation, inspect attachments, and collaborate in live comments."
-                  slice="Slice 3"
-                  ticketIds={['FE-005', 'FE-008', 'FE-011']}
+                  title="Edit Article"
+                  description="Edit article content, categories, tags, publication status, and attachments."
+                  slice="Slice 4"
+                  ticketIds={['FE-006', 'FE-008']}
                 />
               }
             />

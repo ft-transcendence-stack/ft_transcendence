@@ -109,8 +109,12 @@ function deriveBreadcrumbs(pathname: string, activeCategory: string | null): str
   }
   if (pathname === '/articles/new') return ['Knowledge Base', 'New Article']
   if (pathname.startsWith('/articles/')) {
-    const id = pathname.slice('/articles/'.length)
-    return ['Knowledge Base', `Article #${id}`]
+    const rest = pathname.slice('/articles/'.length)
+    if (rest.endsWith('/edit')) {
+      const id = rest.slice(0, -'/edit'.length)
+      return ['Knowledge Base', `Article #${id}`, 'Edit']
+    }
+    return ['Knowledge Base', `Article #${rest}`]
   }
   if (pathname === '/chat') return ['Direct Chat']
   if (pathname === '/friends') return ['Friends']

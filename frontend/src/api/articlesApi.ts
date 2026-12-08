@@ -31,6 +31,25 @@ export interface ArticleSummaryDto {
   commentCount: number
 }
 
+export interface ArticleAttachmentDto {
+  id: number
+  originalFileName: string
+  contentType: string
+  fileSizeBytes: number
+  createdAtUtc: string
+  downloadUrl: string
+  previewContent?: string
+  previewDataUrl?: string
+}
+
+export interface ArticleDetailDto extends ArticleSummaryDto {
+  content: string
+  createdAt: string
+  attachments: ArticleAttachmentDto[]
+}
+
+export type ArticleExportFormat = 'json' | 'csv' | 'markdown'
+
 export interface ArticleSearchParams {
   q?: string
   categoryId?: string
@@ -492,4 +511,511 @@ export async function fetchArticles(
   }
 
   throw new ApiError('Unrecognized articles response payload.', response.status)
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb.toFixed(1)} KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${mb.toFixed(2)} MB`
+  return `${(mb / 1024).toFixed(2)} GB`
+}
+
+const SAMPLE_ARCH_SVG_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="280" viewBox="0 0 720 280">
+  <rect width="720" height="280" fill="#fafafa"/>
+  <rect x="24" y="96" width="140" height="84" rx="6" fill="#ffffff" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="94" y="132" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#18181b">Browser SPA</text>
+  <text x="94" y="152" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#71717a">React + Vite</text>
+  <line x1="164" y1="138" x2="214" y2="138" stroke="#71717a" stroke-width="1.5"/>
+  <rect x="214" y="96" width="130" height="84" rx="6" fill="#ffffff" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="279" y="132" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#18181b">Nginx Proxy</text>
+  <text x="279" y="152" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#71717a">/api &amp; /hub</text>
+  <line x1="344" y1="138" x2="394" y2="138" stroke="#71717a" stroke-width="1.5"/>
+  <rect x="394" y="96" width="140" height="84" rx="6" fill="#ffffff" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="464" y="132" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#18181b">ASP.NET Core</text>
+  <text x="464" y="152" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#71717a">REST + SignalR</text>
+  <line x1="534" y1="138" x2="576" y2="138" stroke="#71717a" stroke-width="1.5"/>
+  <rect x="576" y="96" width="120" height="84" rx="6" fill="#ffffff" stroke="#d4d4d8" stroke-width="1.5"/>
+  <text x="636" y="132" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#18181b">PostgreSQL</text>
+  <text x="636" y="152" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#71717a">EF Core 9</text>
+</svg>`,
+)}`
+
+const MOCK_ARTICLE_BODIES: Record<number, string> = {
+  101: `## Prerequisites
+
+Install Docker Desktop or Docker Engine with the Compose v2 plugin before bootstrapping the OnBoardme stack.
+
+\`\`\`bash
+docker --version
+docker compose version
+\`\`\`
+
+## Start the local services
+
+Copy the template environment file at the repository root and bring up PostgreSQL, ASP.NET Core Web API, Vite frontend, and Nginx:
+
+\`\`\`bash
+cp .env.example .env
+docker compose up --build
+\`\`\`
+
+> The initial build pulls base images and compiles the .NET solution. Subsequent restarts reuse cached Docker layers and complete in seconds.
+
+## Service routing matrix
+
+| Service | Internal Port | Route Prefix | Purpose |
+| --- | --- | --- | --- |
+| \`frontend\` | \`3000\` | \`/\` | React 19 + Vite SPA |
+| \`backend\` | \`8080\` | \`/api/\` | ASP.NET Core REST controllers |
+| \`backend\` | \`8080\` | \`/hub/\` | SignalR WebSocket hubs |
+| \`db\` | \`5432\` | internal | PostgreSQL 15 persistence |
+
+## Verifying health & Swagger
+
+1. Confirm \`GET /api/health\` returns HTTP \`200 OK\`.
+2. Open \`/swagger\` in Development mode to inspect the OpenAPI schema.
+3. Verify SignalR upgrades on \`/hub/notifications\` with \`Upgrade: websocket\`.`,
+
+  102: `## Connection lifecycle
+
+OnBoardme broadcasts article notifications and live discussion updates over \`/hub/notifications\` using \`@microsoft/signalr\`.
+
+\`\`\`ts
+const connection = new HubConnectionBuilder()
+  .withUrl('/hub/notifications', {
+    accessTokenFactory: () => getStoredToken() ?? '',
+  })
+  .withAutomaticReconnect()
+  .build()
+\`\`\`
+
+## Room membership protocol
+
+When opening an article reader view, clients join the article-scoped SignalR group so broadcasts only reach active viewers:
+
+- **Join:** \`connection.invoke('JoinArticleRoom', String(articleId))\`
+- **Leave:** \`connection.invoke('LeaveArticleRoom', String(articleId))\`
+- **Re-join:** Re-invoke \`JoinArticleRoom\` inside \`connection.onreconnected()\` after transient drops.
+
+> Always deduplicate incoming \`CommentCreated\` payloads against optimistic or REST responses by \`comment.id\` to avoid duplicate rows for the sender.`,
+}
+
+const mockDeletedArticleIds = new Set<number>()
+const mockDeletedAttachmentIds = new Set<number>()
+
+function buildDefaultMockMarkdown(article: ArticleSummaryDto): string {
+  return `## Overview
+
+${article.excerpt}
+
+## Key implementation details
+
+- **Category:** ${article.category.label}
+- **Status:** \`${article.status}\`
+- **Tags:** ${article.tags.map((tag) => `\`#${tag}\``).join(', ') || '`untagged`'}
+
+\`\`\`bash
+# Run local verification checks before opening a PR
+npm --prefix frontend run lint
+npm --prefix frontend run build
+\`\`\`
+
+> Keep this runbook updated whenever DTO fields, environment variables, or deployment steps change.`
+}
+
+function buildMockAttachments(articleId: number): ArticleAttachmentDto[] {
+  const baseAttachments: ArticleAttachmentDto[] = [
+    {
+      id: articleId * 10 + 1,
+      originalFileName: 'onboardme-topology.svg',
+      contentType: 'image/svg+xml',
+      fileSizeBytes: 3420,
+      createdAtUtc: hoursAgo(6),
+      downloadUrl: `/api/articles/${articleId}/attachments/${articleId * 10 + 1}/download`,
+      previewDataUrl: SAMPLE_ARCH_SVG_DATA_URL,
+    },
+    {
+      id: articleId * 10 + 2,
+      originalFileName: 'docker-compose.override.yml',
+      contentType: 'text/yaml',
+      fileSizeBytes: 842,
+      createdAtUtc: hoursAgo(4),
+      downloadUrl: `/api/articles/${articleId}/attachments/${articleId * 10 + 2}/download`,
+      previewContent: `services:
+  backend:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      JWT_SECRET_KEY: dev-local-secret-change-me
+  frontend:
+    environment:
+      VITE_API_BASE_URL: ""
+    ports:
+      - "3000:3000"`,
+    },
+    {
+      id: articleId * 10 + 3,
+      originalFileName: 'onboarding-checklist.txt',
+      contentType: 'text/plain',
+      fileSizeBytes: 512,
+      createdAtUtc: hoursAgo(2),
+      downloadUrl: `/api/articles/${articleId}/attachments/${articleId * 10 + 3}/download`,
+      previewContent: `OnBoardme Local Onboarding Checklist
+====================================
+1. Copy .env.example to .env
+2. Start PostgreSQL + API + Frontend via docker compose up --build
+3. Register the first Admin user at /register
+4. Verify /api/health and /hub/notifications`,
+    },
+  ]
+
+  return baseAttachments.filter((item) => !mockDeletedAttachmentIds.has(item.id))
+}
+
+function buildMockArticleDetail(id: number): ArticleDetailDto | null {
+  if (mockDeletedArticleIds.has(id)) return null
+  const summary = MOCK_ARTICLES.find((item) => item.id === id)
+  if (!summary) return null
+
+  return {
+    ...summary,
+    content: MOCK_ARTICLE_BODIES[id] ?? buildDefaultMockMarkdown(summary),
+    createdAt: hoursAgo(72),
+    attachments: buildMockAttachments(id),
+  }
+}
+
+interface ExtendedBackendArticleDetailDto extends BackendArticleResponseDto {
+  slug?: string
+  excerpt?: string
+  tags?: string[]
+  status?: ArticleStatus | number
+  authorAvatarUrl?: string | null
+  attachments?: ArticleAttachmentDto[]
+}
+
+function normalizeStatus(raw: ArticleStatus | number | undefined): ArticleStatus {
+  if (raw === 0 || raw === 'Draft') return 'Draft'
+  if (raw === 2 || raw === 'Archived') return 'Archived'
+  return 'Published'
+}
+
+function mapBackendArticleDetail(dto: ExtendedBackendArticleDetailDto): ArticleDetailDto {
+  const summary = mapBackendArticle(dto)
+  return {
+    ...summary,
+    slug: dto.slug ?? summary.slug,
+    excerpt: dto.excerpt ?? summary.excerpt,
+    tags: Array.isArray(dto.tags) ? dto.tags : summary.tags,
+    status: normalizeStatus(dto.status),
+    author: {
+      ...summary.author,
+      avatarUrl: dto.authorAvatarUrl ?? null,
+    },
+    content: dto.content,
+    createdAt: dto.createdAtUtc,
+    attachments: Array.isArray(dto.attachments) ? dto.attachments : [],
+  }
+}
+
+function getAuthHeaders(accept = 'application/json'): Record<string, string> {
+  const token = getStoredToken()
+  const headers: Record<string, string> = { Accept: accept }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  return headers
+}
+
+export async function fetchArticleById(
+  id: number,
+  signal?: AbortSignal,
+): Promise<ArticleDetailDto> {
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ApiError('Article not found.', 404)
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/articles/${id}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error
+    }
+    if (import.meta.env.DEV) {
+      const mock = buildMockArticleDetail(id)
+      if (mock) return mock
+      throw new ApiError(`Article #${id} was not found.`, 404)
+    }
+    throw new ApiError('Unable to reach the articles API. Check your connection and retry.', 0)
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+
+  if (!response.ok) {
+    if (
+      import.meta.env.DEV &&
+      ((response.status >= 500 && !contentType.includes('application/json')) ||
+        (response.status === 404 && import.meta.env.VITE_BYPASS_AUTH === 'true'))
+    ) {
+      const mock = buildMockArticleDetail(id)
+      if (mock) return mock
+      throw new ApiError(`Article #${id} was not found.`, 404)
+    }
+
+    let message =
+      response.status === 404
+        ? `Article #${id} was not found.`
+        : `Failed to load article (HTTP ${response.status}).`
+
+    if (contentType.includes('application/json')) {
+      try {
+        const body = (await response.json()) as { message?: string; title?: string }
+        message = body.message ?? body.title ?? message
+      } catch {
+        // Keep default message
+      }
+    }
+    throw new ApiError(message, response.status)
+  }
+
+  if (!contentType.includes('application/json')) {
+    if (import.meta.env.DEV) {
+      const mock = buildMockArticleDetail(id)
+      if (mock) return mock
+      throw new ApiError(`Article #${id} was not found.`, 404)
+    }
+    throw new ApiError('Unexpected response format from the articles API.', response.status)
+  }
+
+  const payload = (await response.json()) as ExtendedBackendArticleDetailDto
+  return mapBackendArticleDetail(payload)
+}
+
+export async function deleteArticle(id: number): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/articles/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    })
+  } catch {
+    if (import.meta.env.DEV) {
+      mockDeletedArticleIds.add(id)
+      return
+    }
+    throw new ApiError('Unable to reach the articles API.', 0)
+  }
+
+  if (!response.ok) {
+    if (import.meta.env.DEV && (response.status === 404 || response.status === 405 || response.status >= 500)) {
+      mockDeletedArticleIds.add(id)
+      return
+    }
+    throw new ApiError(`Failed to delete article (HTTP ${response.status}).`, response.status)
+  }
+}
+
+function triggerBrowserDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+}
+
+function csvEscape(value: string): string {
+  const escaped = value.replace(/"/g, '""')
+  return `"${escaped}"`
+}
+
+function serializeArticleForExport(
+  article: ArticleDetailDto,
+  format: ArticleExportFormat,
+): { blob: Blob; filename: string } {
+  const baseName = article.slug || `article-${article.id}`
+
+  if (format === 'json') {
+    const json = JSON.stringify(
+      {
+        id: article.id,
+        title: article.title,
+        slug: article.slug,
+        category: article.category.label,
+        tags: article.tags,
+        status: article.status,
+        author: article.author.username,
+        createdAt: article.createdAt,
+        updatedAt: article.updatedAt,
+        content: article.content,
+      },
+      null,
+      2,
+    )
+    return {
+      blob: new Blob([json], { type: 'application/json;charset=utf-8' }),
+      filename: `${baseName}.json`,
+    }
+  }
+
+  if (format === 'csv') {
+    const header = 'id,title,category,tags,status,author,createdAt,updatedAt,content'
+    const row = [
+      String(article.id),
+      article.title,
+      article.category.label,
+      article.tags.join(';'),
+      article.status,
+      article.author.username,
+      article.createdAt,
+      article.updatedAt,
+      article.content,
+    ]
+      .map(csvEscape)
+      .join(',')
+    return {
+      blob: new Blob([`${header}\n${row}\n`], { type: 'text/csv;charset=utf-8' }),
+      filename: `${baseName}.csv`,
+    }
+  }
+
+  const frontmatter = [
+    '---',
+    `id: ${article.id}`,
+    `title: "${article.title.replace(/"/g, '\\"')}"`,
+    `category: "${article.category.label}"`,
+    `author: "${article.author.username}"`,
+    `tags: [${article.tags.map((t) => `"${t}"`).join(', ')}]`,
+    `updatedAt: "${article.updatedAt}"`,
+    '---',
+    '',
+    `# ${article.title}`,
+    '',
+    article.content,
+    '',
+  ].join('\n')
+
+  return {
+    blob: new Blob([frontmatter], { type: 'text/markdown;charset=utf-8' }),
+    filename: `${baseName}.md`,
+  }
+}
+
+export async function exportArticle(
+  article: ArticleDetailDto,
+  format: ArticleExportFormat,
+): Promise<void> {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/articles/${article.id}/export?format=${encodeURIComponent(format)}`,
+      {
+        method: 'GET',
+        headers: getAuthHeaders('*/*'),
+      },
+    )
+
+    if (response.ok) {
+      const contentType = response.headers.get('content-type') ?? ''
+      if (!contentType.includes('text/html')) {
+        const blob = await response.blob()
+        const ext = format === 'markdown' ? 'md' : format
+        triggerBrowserDownload(blob, `${article.slug || `article-${article.id}`}.${ext}`)
+        return
+      }
+    }
+  } catch {
+    // Fall through to client-side serialization fallback
+  }
+
+  const { blob, filename } = serializeArticleForExport(article, format)
+  triggerBrowserDownload(blob, filename)
+}
+
+export async function downloadAttachment(
+  articleId: number,
+  attachment: ArticleAttachmentDto,
+): Promise<void> {
+  const endpoint =
+    attachment.downloadUrl ||
+    `/api/articles/${articleId}/attachments/${attachment.id}/download`
+
+  try {
+    const response = await fetch(
+      endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint}`,
+      {
+        method: 'GET',
+        headers: getAuthHeaders('*/*'),
+      },
+    )
+    if (response.ok) {
+      const contentType = response.headers.get('content-type') ?? ''
+      if (!contentType.includes('text/html')) {
+        const blob = await response.blob()
+        triggerBrowserDownload(blob, attachment.originalFileName)
+        return
+      }
+    }
+  } catch {
+    // Fall through to local preview fallback
+  }
+
+  if (attachment.previewDataUrl) {
+    const res = await fetch(attachment.previewDataUrl)
+    const blob = await res.blob()
+    triggerBrowserDownload(blob, attachment.originalFileName)
+    return
+  }
+
+  if (attachment.previewContent !== undefined) {
+    const blob = new Blob([attachment.previewContent], {
+      type: attachment.contentType || 'text/plain;charset=utf-8',
+    })
+    triggerBrowserDownload(blob, attachment.originalFileName)
+    return
+  }
+
+  throw new ApiError('Attachment download is currently unavailable.', 503)
+}
+
+export async function deleteAttachment(
+  articleId: number,
+  attachmentId: number,
+): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/articles/${articleId}/attachments/${attachmentId}`,
+      {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      },
+    )
+  } catch {
+    if (import.meta.env.DEV) {
+      mockDeletedAttachmentIds.add(attachmentId)
+      return
+    }
+    throw new ApiError('Unable to reach the attachments API.', 0)
+  }
+
+  if (!response.ok) {
+    if (
+      import.meta.env.DEV &&
+      (response.status === 404 || response.status === 405 || response.status >= 500)
+    ) {
+      mockDeletedAttachmentIds.add(attachmentId)
+      return
+    }
+    throw new ApiError(`Failed to delete attachment (HTTP ${response.status}).`, response.status)
+  }
 }
