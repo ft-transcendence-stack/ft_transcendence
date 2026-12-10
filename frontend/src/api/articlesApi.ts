@@ -50,6 +50,30 @@ export interface ArticleDetailDto extends ArticleSummaryDto {
 
 export type ArticleExportFormat = 'json' | 'csv' | 'markdown'
 
+export interface CreateArticleRequestDto {
+  title: string
+  content: string
+  category: string
+  authorId: number
+  excerpt?: string
+  tags?: string[]
+  status?: ArticleStatus
+}
+
+export interface UpdateArticleRequestDto {
+  title: string
+  content: string
+  category: string
+  excerpt?: string
+  tags?: string[]
+  status?: ArticleStatus
+}
+
+export interface CategoriesAndTagsResponse {
+  categories: ArticleCategoryRef[]
+  tags: string[]
+}
+
 export interface ArticleSearchParams {
   q?: string
   categoryId?: string
@@ -464,7 +488,7 @@ export async function fetchArticles(
       throw error
     }
     if (import.meta.env.DEV) {
-      return filterSortPaginate(MOCK_ARTICLES, params)
+      return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
     throw new ApiError('Unable to reach the articles API. Check your connection and retry.', 0)
   }
@@ -474,7 +498,7 @@ export async function fetchArticles(
   if (!response.ok) {
     // In local dev, Vite proxy returns 500/502/504 without JSON when backend isn't running
     if (import.meta.env.DEV && response.status >= 500 && !contentType.includes('application/json')) {
-      return filterSortPaginate(MOCK_ARTICLES, params)
+      return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
 
     let message = `Failed to load articles (HTTP ${response.status}).`
@@ -491,7 +515,7 @@ export async function fetchArticles(
 
   if (!contentType.includes('application/json')) {
     if (import.meta.env.DEV) {
-      return filterSortPaginate(MOCK_ARTICLES, params)
+      return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
     throw new ApiError('Unexpected response format from the articles API.', response.status)
   }
@@ -505,7 +529,7 @@ export async function fetchArticles(
   if (Array.isArray(payload)) {
     const normalized = (payload as BackendArticleResponseDto[]).map(mapBackendArticle)
     if (normalized.length === 0 && import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true') {
-      return filterSortPaginate(MOCK_ARTICLES, params)
+      return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
     return filterSortPaginate(normalized, params)
   }
@@ -606,6 +630,83 @@ When opening an article reader view, clients join the article-scoped SignalR gro
 
 const mockDeletedArticleIds = new Set<number>()
 const mockDeletedAttachmentIds = new Set<number>()
+const mockCustomArticles = new Map<number, ArticleDetailDto>()
+const mockUploadedAttachments = new Map<number, ArticleAttachmentDto[]>()
+let nextMockArticleId = 200
+
+export function registerMockAttachment(
+  articleId: number,
+  attachment: ArticleAttachmentDto,
+): void {
+  const existing = mockUploadedAttachments.get(articleId) ?? []
+  mockUploadedAttachments.set(articleId, [...existing, attachment])
+  const customArticle = mockCustomArticles.get(articleId)
+  if (customArticle) {
+    mockCustomArticles.set(articleId, {
+      ...customArticle,
+      attachments: [...customArticle.attachments, attachment],
+    })
+  }
+}
+
+export function removeMockAttachment(attachmentId: number, articleId?: number): void {
+  mockDeletedAttachmentIds.add(attachmentId)
+  if (articleId !== undefined) {
+    const uploaded = mockUploadedAttachments.get(articleId)
+    if (uploaded) {
+      mockUploadedAttachments.set(
+        articleId,
+        uploaded.filter((item) => item.id !== attachmentId),
+      )
+    }
+    const customArticle = mockCustomArticles.get(articleId)
+    if (customArticle) {
+      mockCustomArticles.set(articleId, {
+        ...customArticle,
+        attachments: customArticle.attachments.filter((item) => item.id !== attachmentId),
+      })
+    }
+  } else {
+    for (const [aid, list] of mockUploadedAttachments.entries()) {
+      mockUploadedAttachments.set(
+        aid,
+        list.filter((item) => item.id !== attachmentId),
+      )
+    }
+    for (const [aid, article] of mockCustomArticles.entries()) {
+      mockCustomArticles.set(aid, {
+        ...article,
+        attachments: article.attachments.filter((item) => item.id !== attachmentId),
+      })
+    }
+  }
+}
+
+function getMockArticlesSnapshot(): ArticleSummaryDto[] {
+  const merged = new Map<number, ArticleSummaryDto>()
+  for (const item of MOCK_ARTICLES) {
+    if (!mockDeletedArticleIds.has(item.id)) {
+      merged.set(item.id, item)
+    }
+  }
+  for (const [id, detail] of mockCustomArticles.entries()) {
+    if (!mockDeletedArticleIds.has(id)) {
+      merged.set(id, {
+        id: detail.id,
+        title: detail.title,
+        slug: detail.slug,
+        excerpt: detail.excerpt,
+        category: detail.category,
+        tags: detail.tags,
+        author: detail.author,
+        status: detail.status,
+        updatedAt: detail.updatedAt,
+        commentCount: detail.commentCount,
+      })
+    }
+  }
+  return Array.from(merged.values())
+}
 
 function buildDefaultMockMarkdown(article: ArticleSummaryDto): string {
   return `## Overview
@@ -672,11 +773,21 @@ function buildMockAttachments(articleId: number): ArticleAttachmentDto[] {
     },
   ]
 
-  return baseAttachments.filter((item) => !mockDeletedAttachmentIds.has(item.id))
+  const uploaded = mockUploadedAttachments.get(articleId) ?? []
+  return [...baseAttachments, ...uploaded].filter(
+    (item) => !mockDeletedAttachmentIds.has(item.id),
+  )
 }
 
 function buildMockArticleDetail(id: number): ArticleDetailDto | null {
   if (mockDeletedArticleIds.has(id)) return null
+  const custom = mockCustomArticles.get(id)
+  if (custom) {
+    return {
+      ...custom,
+      attachments: custom.attachments.filter((item) => !mockDeletedAttachmentIds.has(item.id)),
+    }
+  }
   const summary = MOCK_ARTICLES.find((item) => item.id === id)
   if (!summary) return null
 
@@ -800,6 +911,11 @@ export async function fetchArticleById(
 }
 
 export async function deleteArticle(id: number): Promise<void> {
+  const removeLocalMock = () => {
+    mockDeletedArticleIds.add(id)
+    mockCustomArticles.delete(id)
+  }
+
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}/api/articles/${id}`, {
@@ -808,18 +924,316 @@ export async function deleteArticle(id: number): Promise<void> {
     })
   } catch {
     if (import.meta.env.DEV) {
-      mockDeletedArticleIds.add(id)
+      removeLocalMock()
       return
     }
     throw new ApiError('Unable to reach the articles API.', 0)
   }
 
   if (!response.ok) {
-    if (import.meta.env.DEV && (response.status === 404 || response.status === 405 || response.status >= 500)) {
-      mockDeletedArticleIds.add(id)
+    if (
+      import.meta.env.DEV &&
+      (response.status === 404 || response.status === 405 || response.status >= 500)
+    ) {
+      removeLocalMock()
       return
     }
     throw new ApiError(`Failed to delete article (HTTP ${response.status}).`, response.status)
+  }
+
+  removeLocalMock()
+}
+
+function upsertMockArticle(
+  id: number,
+  dto: CreateArticleRequestDto | UpdateArticleRequestDto,
+  authorFallback?: { id: number; username: string; avatarUrl?: string | null },
+): ArticleDetailDto {
+  const existing = buildMockArticleDetail(id)
+  const now = new Date().toISOString()
+  const resolvedCategory = resolveCategoryRef(dto.category)
+  const excerpt = dto.excerpt?.trim() || buildExcerpt(dto.content)
+  const tags = dto.tags ? [...new Set(dto.tags.map((t) => t.trim().toLowerCase()).filter(Boolean))] : existing?.tags ?? []
+
+  const updated: ArticleDetailDto = {
+    id,
+    title: dto.title.trim(),
+    slug: slugify(dto.title),
+    excerpt,
+    content: dto.content,
+    category: resolvedCategory,
+    tags,
+    author: existing?.author ?? {
+      id: authorFallback?.id ?? ('authorId' in dto ? dto.authorId : 1),
+      username: authorFallback?.username ?? 'Yaman Alrifai',
+      avatarUrl: authorFallback?.avatarUrl ?? null,
+    },
+    status: dto.status ?? existing?.status ?? 'Draft',
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    commentCount: existing?.commentCount ?? 0,
+    attachments: existing?.attachments ?? [],
+  }
+
+  mockDeletedArticleIds.delete(id)
+  mockCustomArticles.set(id, updated)
+  return updated
+}
+
+function shouldFallbackMutationInDev(response: Response): boolean {
+  if (!import.meta.env.DEV) return false
+  const contentType = response.headers.get('content-type') ?? ''
+  if (response.status === 404 || response.status === 405) return true
+  if (response.status >= 500 && !contentType.includes('application/json')) return true
+  return false
+}
+
+export async function createArticle(
+  dto: CreateArticleRequestDto,
+  authorFallback?: { id: number; username: string; avatarUrl?: string | null },
+): Promise<ArticleDetailDto> {
+  const createLocalMock = () => {
+    const id = ++nextMockArticleId
+    return upsertMockArticle(id, dto, authorFallback)
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/articles`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(dto),
+    })
+  } catch {
+    if (import.meta.env.DEV) {
+      return createLocalMock()
+    }
+    throw new ApiError('Unable to reach the articles API.', 0)
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+
+  if (!response.ok) {
+    if (shouldFallbackMutationInDev(response)) {
+      return createLocalMock()
+    }
+    let message = `Failed to create article (HTTP ${response.status}).`
+    if (contentType.includes('application/json')) {
+      try {
+        const body = (await response.json()) as { message?: string; title?: string }
+        message = body.message ?? body.title ?? message
+      } catch {
+        // Keep default
+      }
+    }
+    throw new ApiError(message, response.status)
+  }
+
+  if (!contentType.includes('application/json')) {
+    if (import.meta.env.DEV) {
+      return createLocalMock()
+    }
+    throw new ApiError('Unexpected response format from articles API.', response.status)
+  }
+
+  const payload = (await response.json()) as ExtendedBackendArticleDetailDto
+  const mapped = mapBackendArticleDetail(payload)
+  return {
+    ...mapped,
+    excerpt: dto.excerpt?.trim() || mapped.excerpt,
+    tags: dto.tags && dto.tags.length > 0 ? dto.tags : mapped.tags,
+    status: dto.status ?? mapped.status,
+  }
+}
+
+export async function updateArticle(
+  id: number,
+  dto: UpdateArticleRequestDto,
+): Promise<ArticleDetailDto> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/articles/${id}`, {
+      method: 'PUT',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(dto),
+    })
+  } catch {
+    if (import.meta.env.DEV) {
+      return upsertMockArticle(id, dto)
+    }
+    throw new ApiError('Unable to reach the articles API.', 0)
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+
+  if (!response.ok) {
+    if (shouldFallbackMutationInDev(response)) {
+      return upsertMockArticle(id, dto)
+    }
+    let message = `Failed to update article (HTTP ${response.status}).`
+    if (contentType.includes('application/json')) {
+      try {
+        const body = (await response.json()) as { message?: string; title?: string }
+        message = body.message ?? body.title ?? message
+      } catch {
+        // Keep default
+      }
+    }
+    throw new ApiError(message, response.status)
+  }
+
+  if (!contentType.includes('application/json')) {
+    if (import.meta.env.DEV) {
+      return upsertMockArticle(id, dto)
+    }
+    throw new ApiError('Unexpected response format from articles API.', response.status)
+  }
+
+  const payload = (await response.json()) as ExtendedBackendArticleDetailDto
+  const mapped = mapBackendArticleDetail(payload)
+  return {
+    ...mapped,
+    excerpt: dto.excerpt?.trim() || mapped.excerpt,
+    tags: dto.tags && dto.tags.length > 0 ? dto.tags : mapped.tags,
+    status: dto.status ?? mapped.status,
+  }
+}
+
+async function transitionArticleStatus(
+  id: number,
+  action: 'publish' | 'unpublish' | 'archive',
+  targetStatus: ArticleStatus,
+): Promise<ArticleDetailDto> {
+  const applyLocalMock = (): ArticleDetailDto => {
+    const existing = buildMockArticleDetail(id)
+    if (!existing) {
+      throw new ApiError(`Article #${id} was not found.`, 404)
+    }
+    const next: ArticleDetailDto = {
+      ...existing,
+      status: targetStatus,
+      updatedAt: new Date().toISOString(),
+    }
+    mockCustomArticles.set(id, next)
+    return next
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/articles/${id}/${action}`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    })
+  } catch {
+    if (import.meta.env.DEV) {
+      return applyLocalMock()
+    }
+    throw new ApiError('Unable to reach the articles API.', 0)
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+
+  if (!response.ok) {
+    if (shouldFallbackMutationInDev(response)) {
+      return applyLocalMock()
+    }
+    throw new ApiError(
+      `Failed to ${action} article (HTTP ${response.status}).`,
+      response.status,
+    )
+  }
+
+  if (response.status === 204 || !contentType.includes('application/json')) {
+    const existing = buildMockArticleDetail(id)
+    if (existing) {
+      return applyLocalMock()
+    }
+    return fetchArticleById(id)
+  }
+
+  const payload = (await response.json()) as ExtendedBackendArticleDetailDto
+  return {
+    ...mapBackendArticleDetail(payload),
+    status: targetStatus,
+  }
+}
+
+export function publishArticle(id: number): Promise<ArticleDetailDto> {
+  return transitionArticleStatus(id, 'publish', 'Published')
+}
+
+export function unpublishArticle(id: number): Promise<ArticleDetailDto> {
+  return transitionArticleStatus(id, 'unpublish', 'Draft')
+}
+
+export function archiveArticle(id: number): Promise<ArticleDetailDto> {
+  return transitionArticleStatus(id, 'archive', 'Archived')
+}
+
+export async function fetchCategoriesAndTags(
+  signal?: AbortSignal,
+): Promise<CategoriesAndTagsResponse> {
+  const fallbackTags = Array.from(
+    new Set(getMockArticlesSnapshot().flatMap((article) => article.tags)),
+  ).sort((a, b) => a.localeCompare(b))
+
+  const fallbackCategories: ArticleCategoryRef[] = [
+    ...ARTICLE_CATEGORIES,
+    ...ARTICLE_SUBCATEGORIES,
+  ]
+
+  try {
+    const [catRes, tagRes] = await Promise.all([
+      fetch(`${API_BASE_URL}/api/categories`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        signal,
+      }),
+      fetch(`${API_BASE_URL}/api/tags`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        signal,
+      }),
+    ])
+
+    let categories = fallbackCategories
+    if (catRes.ok && (catRes.headers.get('content-type') ?? '').includes('application/json')) {
+      const rawCats = (await catRes.json()) as Array<{
+        id?: string | number
+        slug?: string
+        name?: string
+        label?: string
+      }>
+      if (Array.isArray(rawCats) && rawCats.length > 0) {
+        categories = rawCats.map((cat) => ({
+          id: String(cat.slug ?? cat.id ?? slugify(cat.name ?? cat.label ?? 'general')),
+          label: cat.name ?? cat.label ?? String(cat.id ?? 'General'),
+        }))
+      }
+    }
+
+    let tags = fallbackTags
+    if (tagRes.ok && (tagRes.headers.get('content-type') ?? '').includes('application/json')) {
+      const rawTags = (await tagRes.json()) as Array<string | { name?: string; slug?: string }>
+      if (Array.isArray(rawTags) && rawTags.length > 0) {
+        tags = rawTags
+          .map((tag) => (typeof tag === 'string' ? tag : (tag.slug ?? tag.name ?? '')))
+          .filter(Boolean)
+      }
+    }
+
+    return { categories, tags }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error
+    }
+    return { categories: fallbackCategories, tags: fallbackTags }
   }
 }
 

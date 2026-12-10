@@ -5,6 +5,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { useAuth } from '@/context/useAuth'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { ArticleEditorPage } from '@/pages/ArticleEditorPage'
 import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
 import { KnowledgeBasePage } from '@/pages/KnowledgeBasePage'
 import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
@@ -95,29 +96,9 @@ export function App() {
           {/* Protected Workspace Routes inside AppShell */}
           <Route element={<ProtectedAppShell />}>
             <Route path="/articles" element={<KnowledgeBasePage />} />
-            <Route
-              path="/articles/new"
-              element={
-                <PlaceholderPage
-                  title="New Article"
-                  description="Create and publish a new documentation article with categories, tags, and file attachments."
-                  slice="Slice 4"
-                  ticketIds={['FE-006', 'FE-008']}
-                />
-              }
-            />
+            <Route path="/articles/new" element={<ArticleEditorPage />} />
             <Route path="/articles/:id" element={<ArticleReaderPage />} />
-            <Route
-              path="/articles/:id/edit"
-              element={
-                <PlaceholderPage
-                  title="Edit Article"
-                  description="Edit article content, categories, tags, publication status, and attachments."
-                  slice="Slice 4"
-                  ticketIds={['FE-006', 'FE-008']}
-                />
-              }
-            />
+            <Route path="/articles/:id/edit" element={<ArticleEditorPage />} />
             <Route
               path="/chat"
               element={
