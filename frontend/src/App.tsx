@@ -7,7 +7,10 @@ import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
 import { ArticleEditorPage } from '@/pages/ArticleEditorPage'
 import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
+import { DirectChatPage } from '@/pages/DirectChatPage'
+import { FriendsPage } from '@/pages/FriendsPage'
 import { KnowledgeBasePage } from '@/pages/KnowledgeBasePage'
+import { ProfilePage } from '@/pages/ProfilePage'
 import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
 import { PlaceholderPage } from '@/pages/PlaceholderPage'
@@ -99,39 +102,9 @@ export function App() {
             <Route path="/articles/new" element={<ArticleEditorPage />} />
             <Route path="/articles/:id" element={<ArticleReaderPage />} />
             <Route path="/articles/:id/edit" element={<ArticleEditorPage />} />
-            <Route
-              path="/chat"
-              element={
-                <PlaceholderPage
-                  title="Direct Chat"
-                  description="Real-time one-to-one messaging with SignalR delivery and presence updates."
-                  slice="Slice 5"
-                  ticketIds={['FE-010']}
-                />
-              }
-            />
-            <Route
-              path="/friends"
-              element={
-                <PlaceholderPage
-                  title="Friends"
-                  description="Discover teammates, manage friend requests, and view live online status."
-                  slice="Slice 5"
-                  ticketIds={['FE-009']}
-                />
-              }
-            />
-            <Route
-              path="/profile"
-              element={
-                <PlaceholderPage
-                  title="Profile Settings"
-                  description="Manage account details, avatar upload, and session preferences."
-                  slice="Slice 5"
-                  ticketIds={['FE-003']}
-                />
-              }
-            />
+            <Route path="/chat" element={<DirectChatPage />} />
+            <Route path="/friends" element={<FriendsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
             <Route
               path="/import-export"
               element={

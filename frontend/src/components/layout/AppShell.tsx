@@ -46,6 +46,7 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { getCategoryLabel } from '@/api/articlesApi'
+import { useLiveNotifications } from '@/hooks/useLiveNotifications'
 import { FOCUS_ARTICLE_SEARCH_EVENT } from '@/lib/events'
 import { cn } from '@/lib/utils'
 
@@ -68,10 +69,12 @@ export interface CategoryItem {
 
 export interface NotificationItem {
   id: string
-  type: 'create' | 'update' | 'delete' | 'comment' | 'friend-request'
+  type: 'create' | 'update' | 'delete' | 'comment' | 'friend-request' | 'chat'
   message: string
   timestamp: string
   read: boolean
+  relatedEntityType?: string | null
+  relatedEntityId?: number | null
 }
 
 export interface AppShellProps {
@@ -101,6 +104,18 @@ const notificationIcons = {
   delete: Trash2,
   comment: MessageSquare,
   'friend-request': UserPlus,
+  chat: MessageSquare,
+}
+
+function formatNotificationTimestamp(isoDate: string): string {
+  const ts = new Date(isoDate).getTime()
+  if (Number.isNaN(ts)) return isoDate
+  const mins = Math.max(0, Math.floor((Date.now() - ts) / 60000))
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
 }
 
 function deriveBreadcrumbs(pathname: string, activeCategory: string | null): string[] {
@@ -408,9 +423,11 @@ function SidebarContents({
 function NotificationCenter({
   notifications,
   onMarkNotificationsRead,
+  onSelectNotification,
 }: {
   notifications: NotificationItem[]
   onMarkNotificationsRead?: () => void
+  onSelectNotification?: (item: NotificationItem) => void
 }) {
   const [locallyReadIds, setLocallyReadIds] = useState<Set<string>>(() => new Set())
   const items = notifications.map((item) =>
@@ -421,6 +438,15 @@ function NotificationCenter({
   const markAllRead = () => {
     setLocallyReadIds(new Set(notifications.map((item) => item.id)))
     onMarkNotificationsRead?.()
+  }
+
+  const handleSelectItem = (item: NotificationItem) => {
+    setLocallyReadIds((prev) => {
+      const next = new Set(prev)
+      next.add(item.id)
+      return next
+    })
+    onSelectNotification?.(item)
   }
 
   return (
@@ -435,7 +461,7 @@ function NotificationCenter({
           <Bell />
           {unreadCount > 0 && (
             <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border border-white bg-zinc-900 font-mono text-[9px] text-white dark:border-zinc-950 dark:bg-zinc-100 dark:text-zinc-900">
-              {unreadCount}
+              {unreadCount > 9 ? '9+' : unreadCount}
             </span>
           )}
         </Button>
@@ -453,7 +479,12 @@ function NotificationCenter({
               {items.map((item) => {
                 const Icon = notificationIcons[item.type]
                 return (
-                  <div key={item.id} className="flex gap-2.5 px-3 py-3">
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    className="flex w-full cursor-pointer gap-2.5 px-3 py-3 text-left transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-900/60"
+                  >
                     <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 dark:border-zinc-800">
                       <Icon className="size-3.5" />
                     </span>
@@ -469,7 +500,7 @@ function NotificationCenter({
                         aria-label="Unread"
                       />
                     )}
-                  </div>
+                  </button>
                 )
               })}
             </div>
@@ -488,7 +519,7 @@ export function AppShell({
   children,
   user = DEFAULT_MOCK_DATA.user,
   categories = DEFAULT_MOCK_DATA.categories,
-  notifications = DEFAULT_MOCK_DATA.notifications,
+  notifications: providedNotifications,
   breadcrumbs,
   onCreateArticle,
   onNavigate,
@@ -499,6 +530,52 @@ export function AppShell({
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+
+  const liveNotifications = useLiveNotifications(!providedNotifications)
+
+  const resolvedNotifications = useMemo<NotificationItem[]>(() => {
+    if (providedNotifications) return providedNotifications
+    return liveNotifications.notifications.map((item) => ({
+      id: item.id,
+      type: item.type,
+      message: item.message,
+      timestamp: formatNotificationTimestamp(item.createdAtUtc),
+      read: item.read,
+      relatedEntityType: item.relatedEntityType,
+      relatedEntityId: item.relatedEntityId,
+    }))
+  }, [liveNotifications.notifications, providedNotifications])
+
+  const effectiveUser = useMemo<UserSession>(() => {
+    if (providedNotifications) return user
+    return {
+      ...user,
+      connectionStatus: liveNotifications.connectionStatus,
+    }
+  }, [liveNotifications.connectionStatus, providedNotifications, user])
+
+  const handleMarkNotificationsRead = () => {
+    if (onMarkNotificationsRead) {
+      onMarkNotificationsRead()
+    } else {
+      void liveNotifications.markAllRead()
+    }
+  }
+
+  const handleSelectNotification = (item: NotificationItem) => {
+    if (!providedNotifications) {
+      void liveNotifications.markOneRead(item.id)
+    }
+    if (item.relatedEntityType === 'Article' && item.relatedEntityId) {
+      navigate(`/articles/${item.relatedEntityId}`)
+    } else if (item.relatedEntityType === 'Friendship') {
+      navigate('/friends')
+    } else if (item.relatedEntityType === 'Chat') {
+      navigate(
+        item.relatedEntityId ? `/chat?userId=${item.relatedEntityId}` : '/chat',
+      )
+    }
+  }
 
   const activeCategory =
     location.pathname === '/articles' ? searchParams.get('category') : null
@@ -556,7 +633,7 @@ export function AppShell({
   }
 
   const sidebarProps = {
-    user,
+    user: effectiveUser,
     categories,
     pathname: location.pathname,
     activeCategory,
@@ -657,8 +734,9 @@ export function AppShell({
               <span className="hidden sm:inline">New Article</span>
             </Button>
             <NotificationCenter
-              notifications={notifications}
-              onMarkNotificationsRead={onMarkNotificationsRead}
+              notifications={resolvedNotifications}
+              onMarkNotificationsRead={handleMarkNotificationsRead}
+              onSelectNotification={handleSelectNotification}
             />
           </div>
         </header>
@@ -673,8 +751,10 @@ export function AppShell({
               Terms of Service
             </Link>
             <span className="ml-auto hidden items-center gap-1.5 font-mono text-[10px] sm:flex">
-              <ConnectionIndicator status={user.connectionStatus} />
-              {user.connectionStatus === 'connected' ? 'LIVE' : user.connectionStatus.toUpperCase()}
+              <ConnectionIndicator status={effectiveUser.connectionStatus} />
+              {effectiveUser.connectionStatus === 'connected'
+                ? 'LIVE'
+                : effectiveUser.connectionStatus.toUpperCase()}
             </span>
           </footer>
         </main>

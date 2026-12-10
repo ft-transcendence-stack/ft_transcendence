@@ -18,6 +18,7 @@ export interface AuthContextValue {
   login: (dto: LoginRequestDto) => Promise<AuthUser>
   register: (dto: RegisterRequestDto) => Promise<AuthUser>
   logout: () => void
+  updateUser: (patch: Partial<AuthUser>) => void
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)
