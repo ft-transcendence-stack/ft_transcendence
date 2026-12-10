@@ -81,12 +81,16 @@ export function TermsOfServicePage() {
 
       <section aria-labelledby="api-access">
         <h2 id="api-access" className="text-base font-semibold">
-          5. Public API and import/export usage
+          5. Public API, uploads, and import/export usage
         </h2>
         <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-          Programmatic access via Public API keys is subject to workspace rate limits and validation
-          rules. Keys suspected of compromise must be revoked immediately from the Public API Keys
-          page. Bulk data imports must conform to the documented JSON/CSV schema.
+          Programmatic access via Public API keys (<code className="font-mono text-xs">X-API-Key</code>)
+          is subject to per-key sliding-window rate limits (default{' '}
+          <code className="font-mono text-xs">60 req/min</code>). Keys suspected of compromise must
+          be revoked immediately from the Public API Keys page. Uploaded article attachments (max{' '}
+          <code className="font-mono text-xs">10 MB</code>), profile avatars (max{' '}
+          <code className="font-mono text-xs">2 MB</code>), and bulk JSON/CSV imports must conform
+          to platform format and schema validation rules.
         </p>
       </section>
 

@@ -5,15 +5,17 @@ import { AuthProvider } from '@/context/AuthContext'
 import { useAuth } from '@/context/useAuth'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { ApiKeysPage } from '@/pages/ApiKeysPage'
 import { ArticleEditorPage } from '@/pages/ArticleEditorPage'
 import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
 import { DirectChatPage } from '@/pages/DirectChatPage'
 import { FriendsPage } from '@/pages/FriendsPage'
+import { ImportExportPage } from '@/pages/ImportExportPage'
 import { KnowledgeBasePage } from '@/pages/KnowledgeBasePage'
 import { ProfilePage } from '@/pages/ProfilePage'
+import { SystemHealthPage } from '@/pages/SystemHealthPage'
 import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
-import { PlaceholderPage } from '@/pages/PlaceholderPage'
 
 function SessionLoadingScreen() {
   return (
@@ -105,39 +107,9 @@ export function App() {
             <Route path="/chat" element={<DirectChatPage />} />
             <Route path="/friends" element={<FriendsPage />} />
             <Route path="/profile" element={<ProfilePage />} />
-            <Route
-              path="/import-export"
-              element={
-                <PlaceholderPage
-                  title="Import / Export"
-                  description="Export knowledge base records to JSON or CSV and validate bulk imports."
-                  slice="Slice 6"
-                  ticketIds={['FE-013']}
-                />
-              }
-            />
-            <Route
-              path="/api-keys"
-              element={
-                <PlaceholderPage
-                  title="Public API Keys"
-                  description="Issue, inspect, and revoke scoped API keys for programmatic integrations."
-                  slice="Slice 6"
-                  ticketIds={['API-KEYS']}
-                />
-              }
-            />
-            <Route
-              path="/health"
-              element={
-                <PlaceholderPage
-                  title="System Health"
-                  description="Monitor backend API, PostgreSQL database, and SignalR hub availability."
-                  slice="Slice 6"
-                  ticketIds={['HEALTH']}
-                />
-              }
-            />
+            <Route path="/import-export" element={<ImportExportPage />} />
+            <Route path="/api-keys" element={<ApiKeysPage />} />
+            <Route path="/health" element={<SystemHealthPage />} />
           </Route>
 
           {/* Default & fallback redirects */}
