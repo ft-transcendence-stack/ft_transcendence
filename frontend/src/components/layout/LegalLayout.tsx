@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronRight, FileText, Moon, Sun } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/context/useAuth'
+import { applyTheme, getStoredTheme, type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
 export interface LegalSectionLink {
@@ -21,13 +22,6 @@ interface LegalLayoutProps {
   children: ReactNode
 }
 
-function getInitialThemeIsDark(): boolean {
-  if (typeof document === 'undefined') return false
-  if (document.documentElement.classList.contains('dark')) return true
-  if (document.documentElement.classList.contains('light')) return false
-  return window.matchMedia('(prefers-color-scheme: dark)').matches
-}
-
 export function LegalLayout({
   title,
   subtitle,
@@ -39,16 +33,15 @@ export function LegalLayout({
 }: LegalLayoutProps) {
   const { isAuthenticated } = useAuth()
   const location = useLocation()
-  const [themeIsDark, setThemeIsDark] = useState<boolean>(getInitialThemeIsDark)
+  const [theme, setTheme] = useState<ThemeMode>(getStoredTheme)
 
   const backTarget = isAuthenticated ? '/articles' : '/login'
   const backLabel = isAuthenticated ? 'Back to workspace' : 'Back to sign in'
 
   const toggleTheme = () => {
-    const next = !themeIsDark
-    setThemeIsDark(next)
-    document.documentElement.classList.toggle('dark', next)
-    document.documentElement.classList.toggle('light', !next)
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    applyTheme(next)
   }
 
   return (
@@ -107,9 +100,9 @@ export function LegalLayout({
             variant="ghost"
             size="icon-sm"
             onClick={toggleTheme}
-            aria-label={themeIsDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-label={theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
           >
-            {themeIsDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </Button>
         </div>
       </header>

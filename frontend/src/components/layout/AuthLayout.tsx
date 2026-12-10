@@ -3,22 +3,15 @@ import { Link } from 'react-router-dom'
 import { Moon, Sun } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-
-function getInitialThemeIsDark(): boolean {
-  if (typeof document === 'undefined') return false
-  if (document.documentElement.classList.contains('dark')) return true
-  if (document.documentElement.classList.contains('light')) return false
-  return window.matchMedia('(prefers-color-scheme: dark)').matches
-}
+import { applyTheme, getStoredTheme, type ThemeMode } from '@/lib/theme'
 
 export function AuthLayout({ children }: { children: ReactNode }) {
-  const [themeIsDark, setThemeIsDark] = useState<boolean>(getInitialThemeIsDark)
+  const [theme, setTheme] = useState<ThemeMode>(getStoredTheme)
 
   const toggleTheme = () => {
-    const next = !themeIsDark
-    setThemeIsDark(next)
-    document.documentElement.classList.toggle('dark', next)
-    document.documentElement.classList.toggle('light', !next)
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    applyTheme(next)
   }
 
   return (
@@ -41,9 +34,9 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           variant="ghost"
           size="icon-sm"
           onClick={toggleTheme}
-          aria-label={themeIsDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label={theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
         >
-          {themeIsDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
       </header>
 

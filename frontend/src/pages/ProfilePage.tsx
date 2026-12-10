@@ -18,6 +18,9 @@ import {
   AVATAR_ACCEPT_ATTRIBUTE,
   deleteAvatar,
   fetchCurrentProfile,
+  getStoredPresence,
+  PRESENCE_CHANGE_EVENT,
+  setStoredPresence,
   updateProfile,
   uploadAvatar,
   validateAvatarFile,
@@ -152,9 +155,20 @@ export function ProfilePage() {
   const [hydratedKey, setHydratedKey] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [bio, setBio] = useState('')
-  const [presence, setPresence] = useState<UserPresenceStatus>('Online')
+  const [presence, setPresence] = useState<UserPresenceStatus>(() => getStoredPresence('Online'))
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    const handlePresenceSync = (event: Event) => {
+      const next = (event as CustomEvent<UserPresenceStatus>).detail
+      if (next === 'Online' || next === 'Away' || next === 'Offline') {
+        setPresence(next)
+      }
+    }
+    window.addEventListener(PRESENCE_CHANGE_EVENT, handlePresenceSync)
+    return () => window.removeEventListener(PRESENCE_CHANGE_EVENT, handlePresenceSync)
+  }, [])
 
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const [avatarError, setAvatarError] = useState<string | null>(null)
@@ -508,7 +522,11 @@ export function ProfilePage() {
                     id="profile-presence"
                     value={presence}
                     disabled={isSaving}
-                    onChange={(e) => setPresence(e.target.value as UserPresenceStatus)}
+                    onChange={(e) => {
+                      const next = e.target.value as UserPresenceStatus
+                      setPresence(next)
+                      setStoredPresence(next)
+                    }}
                     className="w-full"
                   >
                     {PRESENCE_OPTIONS.map((option) => (

@@ -91,9 +91,9 @@ function buildFallbackHealthReport(apiLatencyMs: number): SystemHealthReport {
   }
 }
 
-export async function fetchSystemHealth(
-  signal?: AbortSignal,
-): Promise<SystemHealthReport> {
+let inFlightHealthRequest: Promise<SystemHealthReport> | null = null
+
+async function executeHealthCheck(): Promise<SystemHealthReport> {
   const token = getStoredToken()
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (token) {
@@ -107,10 +107,8 @@ export async function fetchSystemHealth(
     response = await fetch(`${API_BASE_URL}/api/health`, {
       method: 'GET',
       headers,
-      signal,
     })
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
+  } catch {
     const elapsed = Math.round(performance.now() - startedAt)
     if (import.meta.env.DEV) {
       return buildFallbackHealthReport(elapsed)
@@ -200,4 +198,13 @@ export async function fetchSystemHealth(
       },
     ],
   }
+}
+
+export function fetchSystemHealth(): Promise<SystemHealthReport> {
+  if (!inFlightHealthRequest) {
+    inFlightHealthRequest = executeHealthCheck().finally(() => {
+      inFlightHealthRequest = null
+    })
+  }
+  return inFlightHealthRequest
 }

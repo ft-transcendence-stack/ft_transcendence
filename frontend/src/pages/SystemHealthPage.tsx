@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   AlertCircle,
@@ -63,37 +63,74 @@ function formatUtcTimestamp(isoDate: string): string {
   return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 }
 
+const AUTO_REFRESH_INTERVAL_MS = 30_000
+
 export function SystemHealthPage() {
-  const [refreshNonce, setRefreshNonce] = useState(0)
-  const fetchKey = String(refreshNonce)
+  const [report, setReport] = useState<SystemHealthReport | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
 
-  const [state, setState] = useState<{
-    key: string
-    report: SystemHealthReport | null
-    error: string | null
-  }>({
-    key: '',
-    report: null,
-    error: null,
-  })
+  const mountedRef = useRef(true)
+  const inFlightRef = useRef(false)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    fetchSystemHealth(controller.signal)
-      .then((report) => setState({ key: fetchKey, report, error: null }))
+  const triggerHealthRefresh = useCallback(() => {
+    if (inFlightRef.current) return
+    inFlightRef.current = true
+    setIsLoading(true)
+    setError(null)
+
+    fetchSystemHealth()
+      .then((nextReport) => {
+        if (!mountedRef.current) return
+        setReport(nextReport)
+        setError(null)
+      })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (!mountedRef.current) return
         const message =
           err instanceof ApiError ? err.message : 'Unable to fetch system health status.'
-        setState({ key: fetchKey, report: null, error: message })
+        setError(message)
+      })
+      .finally(() => {
+        inFlightRef.current = false
+        if (mountedRef.current) {
+          setIsLoading(false)
+        }
+      })
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    inFlightRef.current = true
+
+    fetchSystemHealth()
+      .then((nextReport) => {
+        if (!mountedRef.current) return
+        setReport(nextReport)
+        setError(null)
+      })
+      .catch((err: unknown) => {
+        if (!mountedRef.current) return
+        const message =
+          err instanceof ApiError ? err.message : 'Unable to fetch system health status.'
+        setError(message)
+      })
+      .finally(() => {
+        inFlightRef.current = false
+        if (mountedRef.current) {
+          setIsLoading(false)
+        }
       })
 
-    return () => controller.abort()
-  }, [fetchKey])
+    const intervalId = window.setInterval(() => {
+      triggerHealthRefresh()
+    }, AUTO_REFRESH_INTERVAL_MS)
 
-  const isLoading = state.key !== fetchKey
-  const report = state.report
-  const error = state.key === fetchKey ? state.error : null
+    return () => {
+      mountedRef.current = false
+      window.clearInterval(intervalId)
+    }
+  }, [triggerHealthRefresh])
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
@@ -116,10 +153,10 @@ export function SystemHealthPage() {
           variant="outline"
           size="sm"
           disabled={isLoading}
-          onClick={() => setRefreshNonce((n) => n + 1)}
+          onClick={triggerHealthRefresh}
         >
           <RefreshCw className={cn(isLoading && 'animate-spin')} />
-          <span>Refresh Status</span>
+          <span>{isLoading ? 'Checking...' : 'Refresh Status'}</span>
         </Button>
       </div>
 
@@ -168,8 +205,13 @@ export function SystemHealthPage() {
               <AlertDescription>{error}</AlertDescription>
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setRefreshNonce((n) => n + 1)}>
-            <RefreshCw />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isLoading}
+            onClick={triggerHealthRefresh}
+          >
+            <RefreshCw className={cn(isLoading && 'animate-spin')} />
             Retry
           </Button>
         </Alert>

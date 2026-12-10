@@ -2,6 +2,40 @@ import { ApiError, formatUserRole, getStoredToken, type UserRole } from '@/api/a
 
 export type UserPresenceStatus = 'Online' | 'Away' | 'Offline'
 
+export const PRESENCE_STORAGE_KEY = 'onboardme_user_presence'
+export const PRESENCE_CHANGE_EVENT = 'onboardme:presence-change'
+
+export function getStoredPresence(fallback: UserPresenceStatus = 'Online'): UserPresenceStatus {
+  if (typeof window === 'undefined') return fallback
+  try {
+    const saved = window.localStorage.getItem(PRESENCE_STORAGE_KEY)
+    if (saved === 'Online' || saved === 'Away' || saved === 'Offline') {
+      return saved
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return fallback
+}
+
+export function setStoredPresence(presence: UserPresenceStatus): void {
+  mockProfileStore = {
+    ...mockProfileStore,
+    presence,
+    isOnline: presence !== 'Offline',
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(PRESENCE_STORAGE_KEY, presence)
+    } catch {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(
+      new CustomEvent<UserPresenceStatus>(PRESENCE_CHANGE_EVENT, { detail: presence }),
+    )
+  }
+}
+
 export interface UserProfileDto {
   id: number
   username: string
@@ -151,6 +185,7 @@ export async function fetchCurrentProfile(
   },
 ): Promise<UserProfileDto> {
   const getLocalFallback = (): UserProfileDto => {
+    const storedPresence = getStoredPresence(mockProfileStore.presence)
     if (sessionFallback && mockProfileStore.email !== sessionFallback.email) {
       mockProfileStore = {
         ...mockProfileStore,
@@ -160,7 +195,14 @@ export async function fetchCurrentProfile(
         email: sessionFallback.email,
         role: sessionFallback.role,
         avatarUrl: sessionFallback.avatarUrl ?? mockProfileStore.avatarUrl,
-        isOnline: sessionFallback.isOnline,
+        presence: storedPresence,
+        isOnline: storedPresence !== 'Offline',
+      }
+    } else {
+      mockProfileStore = {
+        ...mockProfileStore,
+        presence: storedPresence,
+        isOnline: storedPresence !== 'Offline',
       }
     }
     return { ...mockProfileStore }
@@ -208,6 +250,7 @@ export async function updateProfile(
       presence: dto.presence,
       isOnline: dto.presence !== 'Offline',
     }
+    setStoredPresence(dto.presence)
     return { ...mockProfileStore }
   }
 
@@ -255,6 +298,7 @@ export async function updateProfile(
   const payload = (await response.json()) as RawProfilePayload
   const normalized = normalizeProfile(payload)
   mockProfileStore = normalized
+  setStoredPresence(normalized.presence)
   return normalized
 }
 
