@@ -120,10 +120,14 @@ export function ProfilePage() {
   })
 
   const [friends, setFriends] = useState<FriendUserDto[]>([])
+  const userRef = useRef(user)
+  useEffect(() => {
+    userRef.current = user
+  })
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchCurrentProfile(controller.signal, user ?? undefined)
+    fetchCurrentProfile(controller.signal, userRef.current ?? undefined)
       .then((data) => {
         setProfileState({ key: fetchKey, data, error: null })
       })
@@ -138,7 +142,7 @@ export function ProfilePage() {
       .catch(() => undefined)
 
     return () => controller.abort()
-  }, [fetchKey, user])
+  }, [fetchKey])
 
   useEffect(() => {
     return () => {

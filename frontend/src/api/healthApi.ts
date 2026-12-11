@@ -92,6 +92,8 @@ function buildFallbackHealthReport(apiLatencyMs: number): SystemHealthReport {
 }
 
 let inFlightHealthRequest: Promise<SystemHealthReport> | null = null
+let recentHealthResult: { report: SystemHealthReport; completedAt: number } | null = null
+const STRICT_MODE_DEDUP_WINDOW_MS = 300
 
 async function executeHealthCheck(): Promise<SystemHealthReport> {
   const token = getStoredToken()
@@ -200,11 +202,25 @@ async function executeHealthCheck(): Promise<SystemHealthReport> {
   }
 }
 
-export function fetchSystemHealth(): Promise<SystemHealthReport> {
+export function fetchSystemHealth(options?: { force?: boolean }): Promise<SystemHealthReport> {
+  const force = options?.force ?? false
+  if (
+    !force &&
+    recentHealthResult &&
+    Date.now() - recentHealthResult.completedAt < STRICT_MODE_DEDUP_WINDOW_MS
+  ) {
+    return Promise.resolve(recentHealthResult.report)
+  }
+
   if (!inFlightHealthRequest) {
-    inFlightHealthRequest = executeHealthCheck().finally(() => {
-      inFlightHealthRequest = null
-    })
+    inFlightHealthRequest = executeHealthCheck()
+      .then((report) => {
+        recentHealthResult = { report, completedAt: Date.now() }
+        return report
+      })
+      .finally(() => {
+        inFlightHealthRequest = null
+      })
   }
   return inFlightHealthRequest
 }

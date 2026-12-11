@@ -79,7 +79,7 @@ export function SystemHealthPage() {
     setIsLoading(true)
     setError(null)
 
-    fetchSystemHealth()
+    fetchSystemHealth({ force: true })
       .then((nextReport) => {
         if (!mountedRef.current) return
         setReport(nextReport)
@@ -103,7 +103,7 @@ export function SystemHealthPage() {
     mountedRef.current = true
     inFlightRef.current = true
 
-    fetchSystemHealth()
+    fetchSystemHealth({ force: false })
       .then((nextReport) => {
         if (!mountedRef.current) return
         setReport(nextReport)
