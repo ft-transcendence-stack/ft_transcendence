@@ -16,8 +16,8 @@ public class UnitOfWork : IUnitOfWork
     private IRepository<Tag>? _tags;
     private ICommentRepository? _comments;
     private IFriendshipRepository? _friendships;
-    private IRepository<ChatMessage>? _chatMessages;
-    private IRepository<Notification>? _notifications;
+    private IChatMessageRepository? _chatMessages;
+    private INotificationRepository? _notifications;
     private IRepository<FileAttachment>? _fileAttachments;
     private IRepository<ApiKey>? _apiKeys;
     private bool _disposed;
@@ -33,8 +33,8 @@ public class UnitOfWork : IUnitOfWork
     public IRepository<Tag> Tags => _tags ??= new Repository<Tag>(_context);
     public ICommentRepository Comments => _comments ??= new CommentRepository(_context);
     public IFriendshipRepository Friendships => _friendships ??= new FriendshipRepository(_context);
-    public IRepository<ChatMessage> ChatMessages => _chatMessages ??= new Repository<ChatMessage>(_context);
-    public IRepository<Notification> Notifications => _notifications ??= new Repository<Notification>(_context);
+    public IChatMessageRepository ChatMessages => _chatMessages ??= new ChatMessageRepository(_context);
+    public INotificationRepository Notifications => _notifications ??= new NotificationRepository(_context);
     public IRepository<FileAttachment> FileAttachments => _fileAttachments ??= new Repository<FileAttachment>(_context);
     public IRepository<ApiKey> ApiKeys => _apiKeys ??= new Repository<ApiKey>(_context);
 

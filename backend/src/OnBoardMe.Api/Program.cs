@@ -56,8 +56,11 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddInfrastructure(builder.Configuration);
 
-// Authentication & JWT Services
+// Authentication, Real-Time Presence & Chat Services
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
+builder.Services.AddSingleton<IPresenceTracker, PresenceTracker>();
+builder.Services.AddScoped<PresenceService>();
+builder.Services.AddScoped<ChatDispatchService>();
 
 var jwtSecret = builder.Configuration["JWT_SECRET_KEY"] 
     ?? builder.Configuration["JwtSettings:SecretKey"] 
@@ -138,8 +141,9 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<NotificationHub>("/hub/notifications");
+app.MapHub<ChatHub>("/hub/chat");
 
-// Automatically apply EF Core migrations if database is accessible
+// Automatically apply EF Core migrations and clear stale online presence on startup
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
@@ -149,6 +153,16 @@ using (var scope = app.Services.CreateScope())
         if (context.Database.IsRelational())
         {
             await context.Database.MigrateAsync();
+        }
+
+        var staleOnlineUsers = await context.Users.Where(u => u.IsOnline).ToListAsync();
+        if (staleOnlineUsers.Count > 0)
+        {
+            foreach (var user in staleOnlineUsers)
+            {
+                user.IsOnline = false;
+            }
+            await context.SaveChangesAsync();
         }
     }
     catch (Exception ex)

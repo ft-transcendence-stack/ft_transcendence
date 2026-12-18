@@ -51,3 +51,11 @@ public record UpdateProfileDto(
     [MaxLength(500)]
     string? AvatarUrl
 );
+
+/// <summary>
+/// Data Transfer Object for updating a user's application role (Admin only).
+/// </summary>
+public record UpdateUserRoleDto(
+    [Required]
+    UserRole Role
+);

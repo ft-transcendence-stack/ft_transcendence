@@ -13,8 +13,8 @@ public interface IUnitOfWork : IDisposable
     IRepository<Tag> Tags { get; }
     ICommentRepository Comments { get; }
     IFriendshipRepository Friendships { get; }
-    IRepository<ChatMessage> ChatMessages { get; }
-    IRepository<Notification> Notifications { get; }
+    IChatMessageRepository ChatMessages { get; }
+    INotificationRepository Notifications { get; }
     IRepository<FileAttachment> FileAttachments { get; }
     IRepository<ApiKey> ApiKeys { get; }
 

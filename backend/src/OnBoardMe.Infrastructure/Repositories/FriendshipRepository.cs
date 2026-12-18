@@ -32,6 +32,7 @@ public class FriendshipRepository : Repository<Friendship>, IFriendshipRepositor
         return await _dbSet
             .AsNoTracking()
             .Include(f => f.Requester)
+            .Include(f => f.Addressee)
             .Where(f => f.AddresseeId == userId && f.Status == FriendshipStatus.Pending)
             .OrderByDescending(f => f.CreatedAtUtc)
             .ToListAsync(cancellationToken);
@@ -41,6 +42,7 @@ public class FriendshipRepository : Repository<Friendship>, IFriendshipRepositor
     {
         return await _dbSet
             .AsNoTracking()
+            .Include(f => f.Requester)
             .Include(f => f.Addressee)
             .Where(f => f.RequesterId == userId && f.Status == FriendshipStatus.Pending)
             .OrderByDescending(f => f.CreatedAtUtc)

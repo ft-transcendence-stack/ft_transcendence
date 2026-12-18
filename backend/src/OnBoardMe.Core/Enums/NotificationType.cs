@@ -11,6 +11,13 @@ public enum NotificationType
     CommentAdded = 3,
     FriendRequestReceived = 4,
     FriendRequestAccepted = 5,
-    SystemAlert = 6
+    SystemAlert = 6,
+    ArticleDeleted = 7,
+    CommentUpdated = 8,
+    CommentDeleted = 9,
+    CategoryCreated = 10,
+    CategoryUpdated = 11,
+    CategoryDeleted = 12,
+    ProfileUpdated = 13,
+    RoleChanged = 14
 }
-

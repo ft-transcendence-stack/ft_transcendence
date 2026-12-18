@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OnBoardMe.Core.Entities;
+using OnBoardMe.Core.Enums;
 using OnBoardMe.Core.Interfaces;
 using OnBoardMe.Infrastructure.Data;
 
@@ -41,5 +42,42 @@ public class UserRepository : Repository<User>, IUserRepository
     public async Task<int> CountAsync(CancellationToken cancellationToken = default)
     {
         return await _dbSet.CountAsync(cancellationToken);
+    }
+
+    public async Task<User?> GetProfileWithDetailsAsync(int id, CancellationToken cancellationToken = default)
+    {
+        return await _dbSet
+            .AsNoTracking()
+            .Include(u => u.Articles.Where(a => a.Status == ArticleStatus.Published))
+            .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+    }
+
+    public async Task<(IReadOnlyList<User> Items, int TotalCount)> SearchUsersAsync(
+        string? query,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var usersQuery = _dbSet.AsNoTracking().AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var term = query.Trim().ToLower();
+            usersQuery = usersQuery.Where(u => u.Username.ToLower().Contains(term));
+        }
+
+        var totalCount = await usersQuery.CountAsync(cancellationToken);
+
+        var safePage = page > 0 ? page : 1;
+        var safePageSize = pageSize > 0 ? (pageSize > 50 ? 50 : pageSize) : 10;
+
+        var items = await usersQuery
+            .OrderByDescending(u => u.IsOnline)
+            .ThenBy(u => u.Username)
+            .Skip((safePage - 1) * safePageSize)
+            .Take(safePageSize)
+            .ToListAsync(cancellationToken);
+
+        return (items, totalCount);
     }
 }
