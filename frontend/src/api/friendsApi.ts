@@ -1,4 +1,5 @@
-import { ApiError, getStoredToken } from '@/api/authApi'
+import { ApiError, formatUserRole, getStoredToken, parseErrorResponse, type UserRole } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API, apiFileUrl } from '@/api/config'
 
 export type FriendshipStatus = 'Pending' | 'Accepted' | 'Declined' | 'Blocked'
 
@@ -28,8 +29,47 @@ export interface DiscoverUserDto extends FriendUserDto {
   requestId?: number
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+interface BackendFriend {
+  userId: number
+  username: string
+  avatarUrl: string | null
+  isOnline: boolean
+}
+
+interface BackendFriendRequest {
+  requestId: number
+  requesterId: number
+  requesterUsername: string
+  requesterAvatarUrl: string | null
+  addresseeId: number
+  addresseeUsername: string
+  addresseeAvatarUrl: string | null
+  status: number
+  createdAtUtc: string
+}
+
+export function mapFriend(user: BackendFriend, role: UserRole = 'Member'): FriendUserDto {
+  return {
+    id: user.userId, username: user.username, displayName: user.username,
+    email: '', role: formatUserRole(role), avatarUrl: user.avatarUrl ? apiFileUrl(user.avatarUrl) : null,
+    isOnline: user.isOnline,
+  }
+}
+
+function mapRequest(request: BackendFriendRequest, direction: FriendRequestDto['direction']): FriendRequestDto {
+  const incoming = direction === 'incoming'
+  const user = mapFriend({
+    userId: incoming ? request.requesterId : request.addresseeId,
+    username: incoming ? request.requesterUsername : request.addresseeUsername,
+    avatarUrl: incoming ? request.requesterAvatarUrl : request.addresseeAvatarUrl,
+    isOnline: false,
+  })
+  const statuses: FriendshipStatus[] = ['Pending', 'Accepted', 'Declined', 'Blocked']
+  return {
+    id: request.requestId, requesterId: request.requesterId, addresseeId: request.addresseeId,
+    createdAtUtc: request.createdAtUtc, status: statuses[request.status] ?? 'Pending', direction, user,
+  }
+}
 
 function minutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60 * 1000).toISOString()
@@ -163,7 +203,7 @@ function getHeaders(withJson = false): Record<string, string> {
 }
 
 function shouldFallbackInDev(response: Response): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!USE_MOCK_API) return false
   const contentType = response.headers.get('content-type') ?? ''
   if (response.status === 404 || response.status === 405) return true
   if (response.status >= 500 && !contentType.includes('application/json')) return true
@@ -180,7 +220,7 @@ export async function fetchFriends(signal?: AbortSignal): Promise<FriendUserDto[
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return getMockFriendsSnapshot()
+    if (USE_MOCK_API) return getMockFriendsSnapshot()
     throw new ApiError('Unable to reach the friends API.', 0)
   }
 
@@ -190,10 +230,10 @@ export async function fetchFriends(signal?: AbortSignal): Promise<FriendUserDto[
     throw new ApiError(`Failed to load friends (HTTP ${response.status}).`, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return getMockFriendsSnapshot()
+    if (USE_MOCK_API) return getMockFriendsSnapshot()
     throw new ApiError('Unexpected response format from friends API.', response.status)
   }
-  return (await response.json()) as FriendUserDto[]
+  return ((await response.json()) as BackendFriend[]).map((friend) => mapFriend(friend))
 }
 
 export async function fetchFriendRequests(signal?: AbortSignal): Promise<FriendRequestDto[]> {
@@ -206,7 +246,7 @@ export async function fetchFriendRequests(signal?: AbortSignal): Promise<FriendR
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return mockRequests.map((r) => ({ ...r }))
+    if (USE_MOCK_API) return mockRequests.map((r) => ({ ...r }))
     throw new ApiError('Unable to reach the friend requests API.', 0)
   }
 
@@ -216,10 +256,14 @@ export async function fetchFriendRequests(signal?: AbortSignal): Promise<FriendR
     throw new ApiError(`Failed to load friend requests (HTTP ${response.status}).`, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return mockRequests.map((r) => ({ ...r }))
+    if (USE_MOCK_API) return mockRequests.map((r) => ({ ...r }))
     throw new ApiError('Unexpected response format from friend requests API.', response.status)
   }
-  return (await response.json()) as FriendRequestDto[]
+  const payload = (await response.json()) as { incoming: BackendFriendRequest[]; outgoing: BackendFriendRequest[] }
+  return [
+    ...payload.incoming.map((request) => mapRequest(request, 'incoming')),
+    ...payload.outgoing.map((request) => mapRequest(request, 'outgoing')),
+  ]
 }
 
 function searchMockUsers(query: string): DiscoverUserDto[] {
@@ -250,18 +294,21 @@ function searchMockUsers(query: string): DiscoverUserDto[] {
 export async function searchUsers(
   query: string,
   signal?: AbortSignal,
+  friends: FriendUserDto[] = [],
+  requests: FriendRequestDto[] = [],
+  currentUserId?: number,
 ): Promise<DiscoverUserDto[]> {
-  const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''
+  const qs = new URLSearchParams({ query: query.trim(), pageSize: '50' })
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}/api/users/search${qs}`, {
+    response = await fetch(`${API_BASE_URL}/api/users?${qs}`, {
       method: 'GET',
       headers: getHeaders(),
       signal,
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return searchMockUsers(query)
+    if (USE_MOCK_API) return searchMockUsers(query)
     throw new ApiError('Unable to reach the user search API.', 0)
   }
 
@@ -271,10 +318,18 @@ export async function searchUsers(
     throw new ApiError(`User search failed (HTTP ${response.status}).`, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return searchMockUsers(query)
+    if (USE_MOCK_API) return searchMockUsers(query)
     throw new ApiError('Unexpected response format from user search API.', response.status)
   }
-  return (await response.json()) as DiscoverUserDto[]
+  const payload = (await response.json()) as { items: (Omit<BackendFriend, 'userId'> & { id: number; role: UserRole })[] }
+  return payload.items.filter((item) => item.id !== currentUserId).map((item): DiscoverUserDto => {
+    const user = mapFriend({ ...item, userId: item.id }, item.role)
+    const pending = requests.find((request) => request.user.id === user.id)
+    const relationship = friends.some((friend) => friend.id === user.id) ? 'friends'
+      : pending?.direction === 'incoming' ? 'incoming_request'
+      : pending ? 'outgoing_request' : 'none'
+    return { ...user, relationship, requestId: pending?.id }
+  })
 }
 
 export async function sendFriendRequest(addresseeId: number): Promise<FriendRequestDto> {
@@ -300,26 +355,25 @@ export async function sendFriendRequest(addresseeId: number): Promise<FriendRequ
 
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}/api/friends/requests`, {
+    response = await fetch(`${API_BASE_URL}/api/friends/requests/${addresseeId}`, {
       method: 'POST',
-      headers: getHeaders(true),
-      body: JSON.stringify({ addresseeId }),
+      headers: getHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) return createLocalMock()
+    if (USE_MOCK_API) return createLocalMock()
     throw new ApiError('Unable to reach the friends API.', 0)
   }
 
   const contentType = response.headers.get('content-type') ?? ''
   if (!response.ok) {
     if (shouldFallbackInDev(response)) return createLocalMock()
-    throw new ApiError(`Failed to send friend request (HTTP ${response.status}).`, response.status)
+    throw await parseErrorResponse(response)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return createLocalMock()
+    if (USE_MOCK_API) return createLocalMock()
     throw new ApiError('Unexpected response format.', response.status)
   }
-  return (await response.json()) as FriendRequestDto
+  return mapRequest(await response.json(), 'outgoing')
 }
 
 export async function acceptFriendRequest(requestId: number): Promise<FriendUserDto | null> {
@@ -338,7 +392,7 @@ export async function acceptFriendRequest(requestId: number): Promise<FriendUser
       headers: getHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) return acceptLocalMock()
+    if (USE_MOCK_API) return acceptLocalMock()
     throw new ApiError('Unable to reach the friends API.', 0)
   }
 
@@ -346,22 +400,23 @@ export async function acceptFriendRequest(requestId: number): Promise<FriendUser
     if (shouldFallbackInDev(response)) return acceptLocalMock()
     throw new ApiError(`Failed to accept friend request (HTTP ${response.status}).`, response.status)
   }
-  return acceptLocalMock()
+  return mapFriend(await response.json())
 }
 
-export async function declineOrCancelFriendRequest(requestId: number): Promise<void> {
+export async function declineOrCancelFriendRequest(requestId: number, direction: FriendRequestDto['direction']): Promise<void> {
   const removeLocal = () => {
     mockRequests = mockRequests.filter((r) => r.id !== requestId)
   }
 
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}/api/friends/requests/${requestId}`, {
-      method: 'DELETE',
+    const action = direction === 'incoming' ? '/decline' : ''
+    response = await fetch(`${API_BASE_URL}/api/friends/requests/${requestId}${action}`, {
+      method: direction === 'incoming' ? 'POST' : 'DELETE',
       headers: getHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       removeLocal()
       return
     }
@@ -390,7 +445,7 @@ export async function removeFriend(friendUserId: number): Promise<void> {
       headers: getHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       removeLocal()
       return
     }

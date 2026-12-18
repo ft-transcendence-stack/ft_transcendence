@@ -111,17 +111,11 @@ export function ImportExportPage() {
   }
 
   const handleConfirmImport = async () => {
-    if (!report || report.validRows.length === 0) return
+    if (!report || report.validRows.length === 0 || report.rejectedRows.length > 0) return
     setImportError(null)
     setIsImporting(true)
     try {
-      const result = await submitBulkImport(
-        report.validRows,
-        report.format,
-        user
-          ? { id: user.id, username: user.username, avatarUrl: user.avatarUrl }
-          : undefined,
-      )
+      const result = await submitBulkImport(report.validRows)
       setImportResult(result)
       setReport(null)
     } catch (err) {
@@ -129,6 +123,11 @@ export function ImportExportPage() {
     } finally {
       setIsImporting(false)
     }
+  }
+
+  if (user?.role !== 'Admin') {
+    return <Alert><AlertTitle>Administrator access required</AlertTitle>
+      <AlertDescription>Only administrators can import or export workspace data.</AlertDescription></Alert>
   }
 
   return (
@@ -155,7 +154,7 @@ export function ImportExportPage() {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
             Data Export
           </h2>
-          <span className="font-mono text-[11px] text-zinc-500">GET /api/export</span>
+          <span className="font-mono text-[11px] text-zinc-500">GET /api/data/articles/export</span>
         </div>
 
         <div className="space-y-4 p-4">
@@ -286,7 +285,7 @@ export function ImportExportPage() {
               </button>
             </p>
             <p className="mt-1 font-mono text-xs text-zinc-500">
-              Required fields: title (&le;200), category (&le;100), content · Max 10 MB
+               Required: title, category, content · Up to 250 rows and 5 MiB
             </p>
           </div>
 
@@ -317,8 +316,9 @@ export function ImportExportPage() {
                 <div>
                   <AlertTitle>Import completed</AlertTitle>
                   <AlertDescription className="font-mono text-xs">
-                    Imported {importResult.importedCount}{' '}
-                    {importResult.importedCount === 1 ? 'article' : 'articles'} successfully.
+                    {importResult.alreadyImported
+                      ? 'This batch was already imported.'
+                      : `Imported ${importResult.importedCount} ${importResult.importedCount === 1 ? 'article' : 'articles'} successfully.`}
                   </AlertDescription>
                 </div>
               </div>
@@ -443,7 +443,7 @@ export function ImportExportPage() {
                 </Button>
                 <Button
                   size="sm"
-                  disabled={isImporting || report.validRows.length === 0}
+                   disabled={isImporting || report.validRows.length === 0 || report.rejectedRows.length > 0}
                   onClick={() => void handleConfirmImport()}
                 >
                   {isImporting ? <Loader2 className="animate-spin" /> : <Upload />}

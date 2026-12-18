@@ -54,8 +54,8 @@ function validateRegister(
 
   if (!password) {
     errors.password = 'Password is required.'
-  } else if (password.length < 6) {
-    errors.password = 'Password must be at least 6 characters long.'
+  } else if (password.length < 12) {
+    errors.password = 'Password must be at least 12 characters long.'
   } else if (password.length > 100) {
     errors.password = 'Password must be 100 characters or fewer.'
   }

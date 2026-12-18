@@ -21,7 +21,8 @@ public interface IArticleRepository : IRepository<Article>
         int page,
         int pageSize,
         ArticleStatus? status = ArticleStatus.Published,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        string? sortOrder = null
     );
     Task IncrementViewCountAsync(int articleId, CancellationToken cancellationToken = default);
 }

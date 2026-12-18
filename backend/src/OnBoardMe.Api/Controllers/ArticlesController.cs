@@ -281,7 +281,8 @@ public class ArticlesController : ControllerBase
     /// Searches articles by keywords with category/tag filters, sorting, and pagination.
     /// </summary>
     /// <remarks>
-    /// Non-admins see published articles only. Sort by newest (default), oldest, views, or title.
+    /// Non-admins see published articles only. Sort by newest (default), oldest, views, title, updatedAt, or commentCount.
+    /// Title, updatedAt and commentCount support sortOrder values asc and desc.
     /// Category ID takes precedence over category name when both are provided.
     /// Page numbers start at 1; page sizes default to 10 and are capped at 50.
     /// </remarks>
@@ -301,7 +302,8 @@ public class ArticlesController : ControllerBase
             filters.Page,
             filters.PageSize,
             effectiveStatus,
-            cancellationToken
+            cancellationToken,
+            filters.SortOrder
         );
 
         var mapped = items.Select(MapToResponseDto).ToList();

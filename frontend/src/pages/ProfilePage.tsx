@@ -496,7 +496,7 @@ export function ProfilePage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <Label htmlFor="profile-display-name">Display name</Label>
+                    <Label htmlFor="profile-display-name">Username</Label>
                     <span className="font-mono text-[11px] text-zinc-400">
                       {displayName.length}/{MAX_DISPLAY_NAME}
                     </span>
@@ -525,7 +525,7 @@ export function ProfilePage() {
                   <NativeSelect
                     id="profile-presence"
                     value={presence}
-                    disabled={isSaving}
+                    disabled
                     onChange={(e) => {
                       const next = e.target.value as UserPresenceStatus
                       setPresence(next)
@@ -539,6 +539,7 @@ export function ProfilePage() {
                       </option>
                     ))}
                   </NativeSelect>
+                  <p className="text-xs text-zinc-500">Presence follows your live connection.</p>
                 </div>
               </div>
 
@@ -554,8 +555,8 @@ export function ProfilePage() {
                   value={bio}
                   maxLength={MAX_BIO_LENGTH}
                   rows={3}
-                  disabled={isSaving}
-                  placeholder="Share your engineering focus, team, or timezone..."
+                  disabled
+                  placeholder="The server does not store a profile bio yet."
                   onChange={(e) => setBio(e.target.value)}
                 />
               </div>

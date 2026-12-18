@@ -277,6 +277,7 @@ export function ArticleReaderPage() {
     onCommentCreated: handleSignalRCommentCreated,
     onCommentUpdated: handleSignalRCommentUpdated,
     onCommentDeleted: handleSignalRCommentDeleted,
+    onReconnected: () => setCommentsRetryNonce((value) => value + 1),
   })
 
   const handleToggleComments = () => {
@@ -420,7 +421,7 @@ export function ArticleReaderPage() {
     )
   }
 
-  const canManageAttachments = isAdmin || article.author.id === currentUserId
+  const canManageAttachments = isAdmin || (article.status === 'Draft' && article.author.id === currentUserId)
 
   const commentsPanelNode = (
     <LiveCommentsPanel

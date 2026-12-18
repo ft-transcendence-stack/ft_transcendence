@@ -1,7 +1,9 @@
-import { ApiError, getStoredToken } from '@/api/authApi'
+import { ApiError, getStoredToken, parseErrorResponse } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API } from '@/api/config'
 import {
   getMockFriendsSnapshot,
   getMockUserById,
+  mapFriend,
   type FriendUserDto,
 } from '@/api/friendsApi'
 
@@ -17,12 +19,20 @@ export interface ChatMessageDto {
 
 export interface ConversationSummaryDto {
   peer: FriendUserDto
-  lastMessage: ChatMessageDto | null
+  lastMessage: Pick<ChatMessageDto, 'content' | 'createdAtUtc' | 'senderId'> | null
   unreadCount: number
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+interface BackendConversation {
+  partnerId: number
+  partnerUsername: string
+  partnerAvatarUrl: string | null
+  partnerIsOnline: boolean
+  lastMessageContent: string
+  lastMessageAtUtc: string
+  lastMessageSenderId: number
+  unreadCount: number
+}
 
 function minutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60 * 1000).toISOString()
@@ -124,7 +134,7 @@ function getHeaders(withJson = false): Record<string, string> {
 }
 
 function shouldFallbackInDev(response: Response): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!USE_MOCK_API) return false
   const contentType = response.headers.get('content-type') ?? ''
   if (response.status === 404 || response.status === 405) return true
   if (response.status >= 500 && !contentType.includes('application/json')) return true
@@ -176,7 +186,7 @@ export async function fetchConversations(
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return buildMockConversations(currentUserId)
+    if (USE_MOCK_API) return buildMockConversations(currentUserId)
     throw new ApiError('Unable to reach the chat API.', 0)
   }
 
@@ -186,10 +196,20 @@ export async function fetchConversations(
     throw new ApiError(`Failed to load conversations (HTTP ${response.status}).`, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return buildMockConversations(currentUserId)
+    if (USE_MOCK_API) return buildMockConversations(currentUserId)
     throw new ApiError('Unexpected response format from chat API.', response.status)
   }
-  return (await response.json()) as ConversationSummaryDto[]
+  return ((await response.json()) as BackendConversation[]).map((conversation) => ({
+    peer: mapFriend({
+      userId: conversation.partnerId, username: conversation.partnerUsername,
+      avatarUrl: conversation.partnerAvatarUrl, isOnline: conversation.partnerIsOnline,
+    }),
+    lastMessage: {
+      content: conversation.lastMessageContent, createdAtUtc: conversation.lastMessageAtUtc,
+      senderId: conversation.lastMessageSenderId,
+    },
+    unreadCount: conversation.unreadCount,
+  }))
 }
 
 export async function fetchMessages(
@@ -205,7 +225,7 @@ export async function fetchMessages(
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return [...(mockMessagesByPeer.get(peerUserId) ?? [])]
+    if (USE_MOCK_API) return [...(mockMessagesByPeer.get(peerUserId) ?? [])]
     throw new ApiError('Unable to reach the chat API.', 0)
   }
 
@@ -217,10 +237,10 @@ export async function fetchMessages(
     throw new ApiError(`Failed to load messages (HTTP ${response.status}).`, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return [...(mockMessagesByPeer.get(peerUserId) ?? [])]
+    if (USE_MOCK_API) return [...(mockMessagesByPeer.get(peerUserId) ?? [])]
     throw new ApiError('Unexpected response format from chat API.', response.status)
   }
-  return (await response.json()) as ChatMessageDto[]
+  return ((await response.json()) as { items: ChatMessageDto[] }).items
 }
 
 export async function sendMessage(
@@ -245,23 +265,23 @@ export async function sendMessage(
 
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}/api/chat/messages`, {
+    response = await fetch(`${API_BASE_URL}/api/chat/messages/${receiverId}`, {
       method: 'POST',
       headers: getHeaders(true),
-      body: JSON.stringify({ receiverId, content: content.trim() }),
+      body: JSON.stringify({ content: content.trim() }),
     })
   } catch {
-    if (import.meta.env.DEV) return createLocal()
+    if (USE_MOCK_API) return createLocal()
     throw new ApiError('Unable to reach the chat API.', 0)
   }
 
   const contentType = response.headers.get('content-type') ?? ''
   if (!response.ok) {
     if (shouldFallbackInDev(response)) return createLocal()
-    throw new ApiError(`Failed to send message (HTTP ${response.status}).`, response.status)
+    throw await parseErrorResponse(response)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return createLocal()
+    if (USE_MOCK_API) return createLocal()
     throw new ApiError('Unexpected response format from chat API.', response.status)
   }
   return (await response.json()) as ChatMessageDto
@@ -287,17 +307,17 @@ export async function markConversationRead(
 
   try {
     const response = await fetch(
-      `${API_BASE_URL}/api/chat/conversations/${peerUserId}/read`,
+      `${API_BASE_URL}/api/chat/messages/${peerUserId}/read`,
       {
         method: 'POST',
         headers: getHeaders(),
       },
     )
-    if (response.ok || shouldFallbackInDev(response)) {
+    if (shouldFallbackInDev(response)) {
       markLocal()
     }
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       markLocal()
     }
   }

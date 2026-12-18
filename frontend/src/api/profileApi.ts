@@ -1,4 +1,5 @@
 import { ApiError, formatUserRole, getStoredToken, type UserRole } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API, apiFileUrl } from '@/api/config'
 
 export type UserPresenceStatus = 'Online' | 'Away' | 'Offline'
 
@@ -108,8 +109,6 @@ export function validateAvatarFile(file: File): AvatarValidationResult {
   return { valid: true }
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
 interface RawProfilePayload {
   id: number
@@ -150,7 +149,7 @@ function getHeaders(withJson = false): Record<string, string> {
 }
 
 function shouldFallbackInDev(response: Response): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!USE_MOCK_API) return false
   const contentType = response.headers.get('content-type') ?? ''
   if (response.status === 404 || response.status === 405) return true
   if (response.status >= 500 && !contentType.includes('application/json')) return true
@@ -166,7 +165,7 @@ function normalizeProfile(raw: RawProfilePayload): UserProfileDto {
     email: raw.email,
     role: formatUserRole(raw.role),
     bio: raw.bio ?? '',
-    avatarUrl: raw.avatarUrl ?? null,
+    avatarUrl: raw.avatarUrl ? apiFileUrl(raw.avatarUrl) : null,
     isOnline,
     presence: raw.presence ?? (isOnline ? 'Online' : 'Offline'),
     createdAtUtc: raw.createdAtUtc ?? new Date().toISOString(),
@@ -217,7 +216,7 @@ export async function fetchCurrentProfile(
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return getLocalFallback()
+    if (USE_MOCK_API) return getLocalFallback()
     throw new ApiError('Unable to reach the profile API.', 0)
   }
 
@@ -231,7 +230,7 @@ export async function fetchCurrentProfile(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return getLocalFallback()
+    if (USE_MOCK_API) return getLocalFallback()
     throw new ApiError('Unexpected response format from profile API.', response.status)
   }
 
@@ -261,14 +260,10 @@ export async function updateProfile(
       headers: getHeaders(true),
       body: JSON.stringify({
         username: dto.displayName.trim(),
-        displayName: dto.displayName.trim(),
-        bio: dto.bio.trim(),
-        presence: dto.presence,
-        isOnline: dto.presence !== 'Offline',
       }),
     })
   } catch {
-    if (import.meta.env.DEV) return applyLocalFallback()
+    if (USE_MOCK_API) return applyLocalFallback()
     throw new ApiError('Unable to reach the profile API.', 0)
   }
 
@@ -291,7 +286,7 @@ export async function updateProfile(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return applyLocalFallback()
+    if (USE_MOCK_API) return applyLocalFallback()
     throw new ApiError('Unexpected response format from profile API.', response.status)
   }
 
@@ -350,7 +345,7 @@ export async function uploadAvatar(
   try {
     return await new Promise<{ avatarUrl: string }>((resolve, reject) => {
       const xhr = new XMLHttpRequest()
-      xhr.open('POST', endpoint, true)
+      xhr.open('PUT', endpoint, true)
       xhr.setRequestHeader('Accept', 'application/json')
       if (token) {
         xhr.setRequestHeader('Authorization', `Bearer ${token}`)
@@ -371,8 +366,9 @@ export async function uploadAvatar(
             const parsed = JSON.parse(xhr.responseText) as { avatarUrl?: string }
             if (parsed.avatarUrl) {
               onProgress?.(100)
-              mockProfileStore = { ...mockProfileStore, avatarUrl: parsed.avatarUrl }
-              resolve({ avatarUrl: parsed.avatarUrl })
+              const avatarUrl = apiFileUrl(parsed.avatarUrl)
+              mockProfileStore = { ...mockProfileStore, avatarUrl }
+              resolve({ avatarUrl })
               return
             }
           } catch {
@@ -386,7 +382,7 @@ export async function uploadAvatar(
     })
   } catch (error) {
     const canFallback =
-      import.meta.env.DEV &&
+      USE_MOCK_API &&
       error instanceof ApiError &&
       (error.status === 0 || error.status === 404 || error.status === 405 || error.status >= 500)
 
@@ -409,7 +405,7 @@ export async function deleteAvatar(): Promise<void> {
       headers: getHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       clearLocal()
       return
     }

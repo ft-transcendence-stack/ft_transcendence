@@ -92,7 +92,8 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
         int page,
         int pageSize,
         ArticleStatus? status = ArticleStatus.Published,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? sortOrder = null)
     {
         var query = _dbSet.AsNoTracking().AsQueryable();
 
@@ -106,6 +107,8 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
             var term = searchTerm.Trim().ToLowerInvariant();
             query = query.Where(a => a.Title.ToLower().Contains(term) ||
                                      a.Content.ToLower().Contains(term) ||
+                                     (a.Author != null && a.Author.Username.ToLower().Contains(term)) ||
+                                     a.ArticleTags.Any(link => link.Tag != null && link.Tag.Name.ToLower().Contains(term)) ||
                                      (a.CategoryEntity != null ? a.CategoryEntity.Name : a.Category).ToLower().Contains(term));
         }
 
@@ -128,11 +131,18 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
         var totalCount = await query.CountAsync(cancellationToken);
 
         // Sorting
+        var ascending = string.Equals(sortOrder, "asc", StringComparison.OrdinalIgnoreCase);
+        var descending = string.Equals(sortOrder, "desc", StringComparison.OrdinalIgnoreCase);
         var orderedQuery = sortBy?.Trim().ToLowerInvariant() switch
         {
             "oldest" => query.OrderBy(a => a.CreatedAtUtc),
             "views" => query.OrderByDescending(a => a.ViewCount).ThenByDescending(a => a.CreatedAtUtc),
+            "title" when descending => query.OrderByDescending(a => a.Title),
             "title" => query.OrderBy(a => a.Title),
+            "updatedat" when ascending => query.OrderBy(a => a.UpdatedAtUtc ?? a.CreatedAtUtc),
+            "updatedat" => query.OrderByDescending(a => a.UpdatedAtUtc ?? a.CreatedAtUtc),
+            "commentcount" when ascending => query.OrderBy(a => a.Comments.Count),
+            "commentcount" => query.OrderByDescending(a => a.Comments.Count),
             _ => query.OrderByDescending(a => a.CreatedAtUtc)
         };
 

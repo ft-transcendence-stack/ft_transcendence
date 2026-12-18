@@ -1,4 +1,5 @@
 import { ApiError, getStoredToken } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API } from '@/api/config'
 
 export interface CommentDto {
   id: number
@@ -25,8 +26,6 @@ interface CommentAuthorFallback {
   avatarUrl?: string | null
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
 function minutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60 * 1000).toISOString()
@@ -128,7 +127,7 @@ function getHeaders(withJsonBody = false): Record<string, string> {
 }
 
 function shouldFallbackInDev(response: Response): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!USE_MOCK_API) return false
   const contentType = response.headers.get('content-type') ?? ''
   if (response.status === 404 || response.status === 405) return true
   if (response.status >= 500 && !contentType.includes('application/json')) return true
@@ -150,7 +149,7 @@ export async function fetchArticleComments(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
     }
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return getMockCommentsForArticle(articleId)
     }
     throw new ApiError('Unable to reach the comments API.', 0)
@@ -166,7 +165,7 @@ export async function fetchArticleComments(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return getMockCommentsForArticle(articleId)
     }
     throw new ApiError('Unexpected response format from comments API.', response.status)
@@ -204,7 +203,7 @@ export async function createArticleComment(
       body: JSON.stringify(dto),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return createLocalMock()
     }
     throw new ApiError('Unable to reach the comments API.', 0)
@@ -229,7 +228,7 @@ export async function createArticleComment(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return createLocalMock()
     }
     throw new ApiError('Unexpected response format from comments API.', response.status)
@@ -262,7 +261,7 @@ export async function updateArticleComment(
   let response: Response
   try {
     response = await fetch(
-      `${API_BASE_URL}/api/articles/${articleId}/comments/${commentId}`,
+      `${API_BASE_URL}/api/comments/${commentId}`,
       {
         method: 'PUT',
         headers: getHeaders(true),
@@ -270,7 +269,7 @@ export async function updateArticleComment(
       },
     )
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return updateLocalMock()
     }
     throw new ApiError('Unable to reach the comments API.', 0)
@@ -286,7 +285,7 @@ export async function updateArticleComment(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return updateLocalMock()
     }
     throw new ApiError('Unexpected response format from comments API.', response.status)
@@ -310,14 +309,14 @@ export async function deleteArticleComment(
   let response: Response
   try {
     response = await fetch(
-      `${API_BASE_URL}/api/articles/${articleId}/comments/${commentId}`,
+      `${API_BASE_URL}/api/comments/${commentId}`,
       {
         method: 'DELETE',
         headers: getHeaders(),
       },
     )
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       deleteLocalMock()
       return
     }

@@ -168,7 +168,7 @@ export function ArticleEditorPage() {
     return Number.parseInt(rawId, 10)
   }, [isEditRoute, rawId])
 
-  const canManageArticles = user?.role === 'Admin' || user?.role === 'Moderator'
+  const isAdmin = user?.role === 'Admin'
 
   const [retryNonce, setRetryNonce] = useState(0)
   const [categories, setCategories] = useState<ArticleCategoryRef[]>([...ARTICLE_CATEGORIES])
@@ -179,7 +179,7 @@ export function ArticleEditorPage() {
     const controller = new AbortController()
     fetchCategoriesAndTags(controller.signal)
       .then((res) => {
-        setCategories(res.categories)
+        setCategories(res.categories.length ? res.categories : [...ARTICLE_CATEGORIES])
         setAvailableTags(res.tags)
       })
       .catch(() => {
@@ -241,6 +241,9 @@ export function ArticleEditorPage() {
   const [hydratedKey, setHydratedKey] = useState<string>('new')
   const [savedArticleId, setSavedArticleId] = useState<number | null>(null)
   const [status, setStatus] = useState<ArticleStatus>('Draft')
+  const canManageArticles = isAdmin || Boolean(
+    user && (!isEditRoute || (loadedState.article?.author.id === user.id && status === 'Draft')),
+  )
   const [title, setTitle] = useState('')
   const [excerpt, setExcerpt] = useState('')
   const [content, setContent] = useState('')
@@ -411,7 +414,7 @@ export function ArticleEditorPage() {
     desiredStatus: ArticleStatus,
     action: 'save' | 'publish',
   ) => {
-    if (!canManageArticles) return
+    if (!canManageArticles || (desiredStatus !== 'Draft' && !isAdmin)) return
     setActionError(null)
     setStatusMessage(null)
 
@@ -497,7 +500,7 @@ export function ArticleEditorPage() {
   }
 
   const handleUnpublish = async () => {
-    if (!canManageArticles || savedArticleId === null) return
+    if (!isAdmin || savedArticleId === null) return
     setActionError(null)
     setStatusMessage(null)
     setBusyAction('unpublish')
@@ -515,7 +518,7 @@ export function ArticleEditorPage() {
   }
 
   const handleArchive = async () => {
-    if (!canManageArticles || savedArticleId === null) return
+    if (!isAdmin || savedArticleId === null) return
     setActionError(null)
     setStatusMessage(null)
     setBusyAction('archive')
@@ -533,7 +536,7 @@ export function ArticleEditorPage() {
   }
 
   const handleConfirmDelete = async () => {
-    if (!canManageArticles || savedArticleId === null) return
+    if (!isAdmin || savedArticleId === null) return
     setActionError(null)
     setBusyAction('delete')
     try {
@@ -652,7 +655,7 @@ export function ArticleEditorPage() {
             <span>Save Draft</span>
           </Button>
 
-          {status === 'Published' && savedArticleId !== null ? (
+          {isAdmin && (status === 'Published' && savedArticleId !== null ? (
             <Button
               variant="outline"
               size="sm"
@@ -671,9 +674,9 @@ export function ArticleEditorPage() {
               {busyAction === 'publish' ? <Loader2 className="animate-spin" /> : <Send />}
               <span>Publish</span>
             </Button>
-          )}
+          ))}
 
-          {savedArticleId !== null && status !== 'Archived' && (
+          {isAdmin && savedArticleId !== null && status !== 'Archived' && (
             <Button
               variant="outline"
               size="sm"
@@ -685,7 +688,7 @@ export function ArticleEditorPage() {
             </Button>
           )}
 
-          {savedArticleId !== null && (
+          {isAdmin && savedArticleId !== null && (
             <Button
               variant="destructive"
               size="sm"
@@ -712,9 +715,7 @@ export function ArticleEditorPage() {
                 </Badge>
               </AlertTitle>
               <AlertDescription className="mt-0.5">
-                Only <span className="font-mono">Admin</span> or{' '}
-                <span className="font-mono">Moderator</span> accounts can create, edit, publish,
-                archive, or delete knowledge base articles. Editor controls are read-only.
+                Members may edit their own drafts. Only administrators may edit published or archived articles.
               </AlertDescription>
             </div>
           </div>

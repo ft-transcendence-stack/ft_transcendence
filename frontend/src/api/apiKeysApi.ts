@@ -1,4 +1,5 @@
 import { ApiError, getStoredToken } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API } from '@/api/config'
 
 export interface ApiKeyDto {
   id: number
@@ -20,8 +21,14 @@ export interface CreateApiKeyResponseDto {
   plainTextKey: string
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+type BackendApiKey = Omit<ApiKeyDto, 'keyPrefix' | 'lastUsedAtUtc'> & {
+  keyPrefix?: string
+  lastUsedAtUtc?: string | null
+}
+
+function normalizeKey(key: BackendApiKey): ApiKeyDto {
+  return { ...key, keyPrefix: key.keyPrefix ?? `Key #${key.id}`, lastUsedAtUtc: key.lastUsedAtUtc ?? null }
+}
 
 function hoursAgo(hours: number): string {
   return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString()
@@ -71,7 +78,7 @@ function getHeaders(withJson = false): Record<string, string> {
 }
 
 function shouldFallbackInDev(response: Response): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!USE_MOCK_API) return false
   const contentType = response.headers.get('content-type') ?? ''
   if (response.status === 404 || response.status === 405) return true
   if (response.status >= 500 && !contentType.includes('application/json')) return true
@@ -98,7 +105,7 @@ export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKeyDto[]> {
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (import.meta.env.DEV) return mockKeysStore.map((item) => ({ ...item }))
+    if (USE_MOCK_API) return mockKeysStore.map((item) => ({ ...item }))
     throw new ApiError('Unable to reach the API keys service.', 0)
   }
 
@@ -108,10 +115,10 @@ export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKeyDto[]> {
     throw new ApiError(`Failed to load API keys (HTTP ${response.status}).`, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return mockKeysStore.map((item) => ({ ...item }))
+    if (USE_MOCK_API) return mockKeysStore.map((item) => ({ ...item }))
     throw new ApiError('Unexpected response format from API keys service.', response.status)
   }
-  return (await response.json()) as ApiKeyDto[]
+  return ((await response.json()) as BackendApiKey[]).map(normalizeKey)
 }
 
 export async function createApiKey(
@@ -143,7 +150,7 @@ export async function createApiKey(
       }),
     })
   } catch {
-    if (import.meta.env.DEV) return createLocalMock()
+    if (USE_MOCK_API) return createLocalMock()
     throw new ApiError('Unable to reach the API keys service.', 0)
   }
 
@@ -162,10 +169,11 @@ export async function createApiKey(
     throw new ApiError(message, response.status)
   }
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) return createLocalMock()
+    if (USE_MOCK_API) return createLocalMock()
     throw new ApiError('Unexpected response format from API keys service.', response.status)
   }
-  return (await response.json()) as CreateApiKeyResponseDto
+  const payload = (await response.json()) as { metadata: BackendApiKey; key: string }
+  return { apiKey: normalizeKey(payload.metadata), plainTextKey: payload.key }
 }
 
 export async function revokeApiKey(id: number): Promise<void> {
@@ -182,7 +190,7 @@ export async function revokeApiKey(id: number): Promise<void> {
       headers: getHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       revokeLocal()
       return
     }

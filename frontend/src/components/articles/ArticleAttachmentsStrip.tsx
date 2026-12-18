@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Check,
   Copy,
@@ -12,7 +12,7 @@ import {
   Paperclip,
   Trash2,
 } from 'lucide-react'
-import { formatFileSize, type ArticleAttachmentDto } from '@/api/articlesApi'
+import { fetchAttachmentPreview, formatFileSize, type ArticleAttachmentDto } from '@/api/articlesApi'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -31,12 +31,12 @@ interface ArticleAttachmentsStripProps {
   onDelete?: (attachmentId: number) => Promise<void>
 }
 
-type PreviewKind = 'image' | 'pdf' | 'text' | 'none'
+type PreviewKind = 'image' | 'text' | 'none'
 
 function getPreviewKind(attachment: ArticleAttachmentDto): PreviewKind {
   const ct = attachment.contentType.toLowerCase()
   if (ct.startsWith('image/')) return 'image'
-  if (ct === 'application/pdf') return 'pdf'
+  if (ct === 'application/pdf') return 'none'
   if (
     ct.startsWith('text/') ||
     ct.includes('json') ||
@@ -70,6 +70,32 @@ export function ArticleAttachmentsStrip({
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [copiedPreview, setCopiedPreview] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [loadedPreview, setLoadedPreview] = useState<{
+    id: number; url?: string; text?: string; error?: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (!previewAttachment) return
+    const kind = getPreviewKind(previewAttachment)
+    const path = kind === 'image' ? previewAttachment.previewUrl
+      : kind === 'text' && previewAttachment.previewContent === undefined ? previewAttachment.downloadUrl : null
+    if (!path) return
+    const controller = new AbortController()
+    let objectUrl: string | undefined
+
+    void fetchAttachmentPreview(path, controller.signal).then(async (blob) => {
+      const text = kind === 'text' ? await blob.text() : undefined
+      if (controller.signal.aborted) return
+      if (kind === 'image') objectUrl = URL.createObjectURL(blob)
+      setLoadedPreview({ id: previewAttachment.id, url: objectUrl, text })
+    }).catch(() => {
+      if (!controller.signal.aborted) setLoadedPreview({ id: previewAttachment.id, error: 'Preview unavailable.' })
+    })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [previewAttachment])
 
   const handleDownload = async (attachment: ArticleAttachmentDto) => {
     setActionError(null)
@@ -110,7 +136,9 @@ export function ArticleAttachmentsStrip({
   }
 
   const previewKind = previewAttachment ? getPreviewKind(previewAttachment) : 'none'
-  const previewSrc = previewAttachment?.previewDataUrl ?? previewAttachment?.downloadUrl ?? ''
+  const previewResult = loadedPreview?.id === previewAttachment?.id ? loadedPreview : null
+  const previewSrc = previewAttachment?.previewDataUrl ?? previewResult?.url
+  const previewText = previewAttachment?.previewContent ?? previewResult?.text
 
   return (
     <section
@@ -172,7 +200,10 @@ export function ArticleAttachmentsStrip({
                     <Button
                       variant="outline"
                       size="xs"
-                      onClick={() => setPreviewAttachment(attachment)}
+                      onClick={() => {
+                        setLoadedPreview(null)
+                        setPreviewAttachment(attachment)
+                      }}
                     >
                       <Eye />
                       Preview
@@ -228,7 +259,9 @@ export function ArticleAttachmentsStrip({
               </DialogHeader>
 
               <div className="min-h-0 flex-1 overflow-auto bg-zinc-50 p-4 dark:bg-zinc-900/50">
-                {previewKind === 'image' && (
+                {previewResult?.error && <p role="alert">{previewResult.error}</p>}
+                {previewKind === 'image' && !previewSrc && !previewResult?.error && <p>Loading preview…</p>}
+                {previewKind === 'image' && previewSrc && (
                   <div className="flex items-center justify-center rounded-md border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-950">
                     <img
                       src={previewSrc}
@@ -238,25 +271,17 @@ export function ArticleAttachmentsStrip({
                   </div>
                 )}
 
-                {previewKind === 'pdf' && (
-                  <iframe
-                    src={previewSrc}
-                    title={previewAttachment.originalFileName}
-                    className="h-[55dvh] w-full rounded-md border border-zinc-200 bg-white dark:border-zinc-800"
-                  />
-                )}
-
                 {previewKind === 'text' && (
                   <div className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
                     <div className="flex h-8 items-center justify-between border-b border-zinc-200 bg-zinc-50 px-3 dark:border-zinc-800 dark:bg-zinc-900">
                       <span className="font-mono text-[11px] text-zinc-500">
                         {previewAttachment.originalFileName}
                       </span>
-                      {previewAttachment.previewContent && (
+                      {previewText && (
                         <Button
                           variant="ghost"
                           size="xs"
-                          onClick={() => handleCopyPreviewText(previewAttachment.previewContent ?? '')}
+                          onClick={() => handleCopyPreviewText(previewText)}
                           className="h-6 px-1.5 font-mono text-[11px]"
                         >
                           {copiedPreview ? (
@@ -275,8 +300,7 @@ export function ArticleAttachmentsStrip({
                     </div>
                     <pre className="max-h-[52dvh] overflow-auto p-3 font-mono text-xs leading-5 text-zinc-800 dark:text-zinc-200">
                       <code>
-                        {previewAttachment.previewContent ??
-                          'Inline text preview is unavailable for this remote file. Use Download to inspect it locally.'}
+                         {previewText ?? (previewResult?.error ? '' : 'Loading preview…')}
                       </code>
                     </pre>
                   </div>
