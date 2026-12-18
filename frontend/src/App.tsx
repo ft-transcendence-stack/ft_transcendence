@@ -1,121 +1,123 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Loader2 } from 'lucide-react'
+import { AppShell, type UserSession } from '@/components/layout/AppShell'
+import { AuthProvider } from '@/context/AuthContext'
+import { useAuth } from '@/context/useAuth'
+import { LoginPage } from '@/pages/auth/LoginPage'
+import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { ApiKeysPage } from '@/pages/ApiKeysPage'
+import { ArticleEditorPage } from '@/pages/ArticleEditorPage'
+import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
+import { DirectChatPage } from '@/pages/DirectChatPage'
+import { FriendsPage } from '@/pages/FriendsPage'
+import { ImportExportPage } from '@/pages/ImportExportPage'
+import { KnowledgeBasePage } from '@/pages/KnowledgeBasePage'
+import { ProfilePage } from '@/pages/ProfilePage'
+import { SystemHealthPage } from '@/pages/SystemHealthPage'
+import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
+import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
 
-function App() {
-  const [count, setCount] = useState(0)
-
+function SessionLoadingScreen() {
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="flex min-h-dvh items-center justify-center bg-white text-zinc-500 dark:bg-zinc-950 dark:text-zinc-400">
+      <div className="flex items-center gap-2 font-mono text-xs">
+        <Loader2 className="size-4 animate-spin" />
+        <span>VERIFYING SESSION...</span>
+      </div>
+    </div>
+  )
+}
 
-      <div className="ticks"></div>
+function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, isLoading } = useAuth()
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+  if (isLoading) {
+    return <SessionLoadingScreen />
+  }
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+  if (isAuthenticated) {
+    return <Navigate to="/articles" replace />
+  }
+
+  return <>{children}</>
+}
+
+function ProtectedAppShell() {
+  const { user, isAuthenticated, isLoading, logout } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  if (isLoading) {
+    return <SessionLoadingScreen />
+  }
+
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/login" state={{ from: location }} replace />
+  }
+
+  const sessionUser: UserSession = {
+    id: String(user.id),
+    displayName: user.username,
+    email: user.email,
+    role: user.role,
+    avatarUrl: user.avatarUrl,
+    connectionStatus: 'connected',
+    presence: user.isOnline ? 'online' : 'away',
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login', { replace: true })
+  }
+
+  return <AppShell user={sessionUser} onLogout={handleLogout} />
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          {/* Public Auth & Legal Routes */}
+          <Route
+            path="/login"
+            element={
+              <PublicOnlyRoute>
+                <LoginPage />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <PublicOnlyRoute>
+                <RegisterPage />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route path="/privacy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms" element={<TermsOfServicePage />} />
+
+          {/* Protected Workspace Routes inside AppShell */}
+          <Route element={<ProtectedAppShell />}>
+            <Route path="/articles" element={<KnowledgeBasePage />} />
+            <Route path="/articles/new" element={<ArticleEditorPage />} />
+            <Route path="/articles/:id" element={<ArticleReaderPage />} />
+            <Route path="/articles/:id/edit" element={<ArticleEditorPage />} />
+            <Route path="/chat" element={<DirectChatPage />} />
+            <Route path="/friends" element={<FriendsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/import-export" element={<ImportExportPage />} />
+            <Route path="/api-keys" element={<ApiKeysPage />} />
+            <Route path="/health" element={<SystemHealthPage />} />
+          </Route>
+
+          {/* Default & fallback redirects */}
+          <Route path="/" element={<Navigate to="/articles" replace />} />
+          <Route path="*" element={<Navigate to="/articles" replace />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
 
