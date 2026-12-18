@@ -1,4 +1,5 @@
-import { ApiError, getStoredToken } from '@/api/authApi'
+import { ApiError, getStoredToken, parseErrorResponse } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API, apiFileUrl } from '@/api/config'
 
 export type ArticleStatus = 'Draft' | 'Published' | 'Archived'
 
@@ -38,6 +39,7 @@ export interface ArticleAttachmentDto {
   fileSizeBytes: number
   createdAtUtc: string
   downloadUrl: string
+  previewUrl?: string | null
   previewContent?: string
   previewDataUrl?: string
 }
@@ -117,6 +119,7 @@ interface BackendArticleResponseDto {
   title: string
   content: string
   category: string
+  categoryId?: number | null
   authorId: number
   authorUsername?: string | null
   createdAtUtc: string
@@ -124,8 +127,34 @@ interface BackendArticleResponseDto {
   commentCount: number
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+const STATUS_CODES: Record<ArticleStatus, number> = { Draft: 0, Published: 1, Archived: 2 }
+
+function articlePayload(dto: CreateArticleRequestDto | UpdateArticleRequestDto) {
+  const categoryId = /^\d+$/.test(dto.category) ? Number(dto.category) : undefined
+  return {
+    title: dto.title, content: dto.content, tags: dto.tags, categoryId,
+    category: categoryId ? undefined : getCategoryLabel(dto.category),
+    status: dto.status === undefined ? undefined : STATUS_CODES[dto.status],
+  }
+}
+
+export interface BackendAttachmentDto {
+  id: number
+  fileName: string
+  contentType: string
+  sizeBytes: number
+  createdAtUtc: string
+  downloadUrl: string
+  previewUrl: string | null
+}
+
+export function mapAttachment(file: BackendAttachmentDto): ArticleAttachmentDto {
+  return {
+    id: file.id, originalFileName: file.fileName, contentType: file.contentType,
+    fileSizeBytes: file.sizeBytes, createdAtUtc: file.createdAtUtc,
+    downloadUrl: file.downloadUrl, previewUrl: file.previewUrl,
+  }
+}
 
 function slugify(value: string): string {
   return value
@@ -175,20 +204,6 @@ function mapBackendArticle(dto: BackendArticleResponseDto): ArticleSummaryDto {
     updatedAt: dto.updatedAtUtc ?? dto.createdAtUtc,
     commentCount: dto.commentCount,
   }
-}
-
-function isPaginatedResponse(
-  payload: unknown,
-): payload is PaginatedResponse<ArticleSummaryDto> {
-  if (typeof payload !== 'object' || payload === null) return false
-  const record = payload as Record<string, unknown>
-  return (
-    Array.isArray(record.items) &&
-    typeof record.totalCount === 'number' &&
-    typeof record.page === 'number' &&
-    typeof record.pageSize === 'number' &&
-    typeof record.totalPages === 'number'
-  )
 }
 
 function hoursAgo(hours: number): string {
@@ -451,8 +466,12 @@ function filterSortPaginate(
 
 function buildQueryString(params: ArticleSearchParams): string {
   const search = new URLSearchParams()
-  if (params.q?.trim()) search.set('q', params.q.trim())
-  if (params.categoryId?.trim()) search.set('categoryId', params.categoryId.trim())
+  if (params.q?.trim()) search.set('query', params.q.trim())
+  if (params.categoryId?.trim()) {
+    const category = params.categoryId.trim()
+    if (/^\d+$/.test(category)) search.set('categoryId', category)
+    else search.set('category', getCategoryLabel(category))
+  }
   if (params.tag?.trim()) search.set('tag', params.tag.trim())
   if (params.sortBy) search.set('sortBy', params.sortBy)
   if (params.sortOrder) search.set('sortOrder', params.sortOrder)
@@ -478,7 +497,7 @@ export async function fetchArticles(
 
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}/api/articles${queryString}`, {
+    response = await fetch(`${API_BASE_URL}/api/articles/search${queryString}`, {
       method: 'GET',
       headers,
       signal,
@@ -487,7 +506,7 @@ export async function fetchArticles(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
     }
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
     throw new ApiError('Unable to reach the articles API. Check your connection and retry.', 0)
@@ -497,7 +516,7 @@ export async function fetchArticles(
 
   if (!response.ok) {
     // In local dev, Vite proxy returns 500/502/504 without JSON when backend isn't running
-    if (import.meta.env.DEV && response.status >= 500 && !contentType.includes('application/json')) {
+    if (USE_MOCK_API && response.status >= 500 && !contentType.includes('application/json')) {
       return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
 
@@ -514,24 +533,15 @@ export async function fetchArticles(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return filterSortPaginate(getMockArticlesSnapshot(), params)
     }
     throw new ApiError('Unexpected response format from the articles API.', response.status)
   }
 
-  const payload = (await response.json()) as unknown
-
-  if (isPaginatedResponse(payload)) {
-    return payload
-  }
-
-  if (Array.isArray(payload)) {
-    const normalized = (payload as BackendArticleResponseDto[]).map(mapBackendArticle)
-    if (normalized.length === 0 && import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true') {
-      return filterSortPaginate(getMockArticlesSnapshot(), params)
-    }
-    return filterSortPaginate(normalized, params)
+  const payload = (await response.json()) as PaginatedResponse<ExtendedBackendArticleDetailDto>
+  if (Array.isArray(payload.items)) {
+    return { ...payload, items: payload.items.map(mapBackendArticleDetail), totalPages: Math.max(1, payload.totalPages) }
   }
 
   throw new ApiError('Unrecognized articles response payload.', response.status)
@@ -820,6 +830,9 @@ function mapBackendArticleDetail(dto: ExtendedBackendArticleDetailDto): ArticleD
     ...summary,
     slug: dto.slug ?? summary.slug,
     excerpt: dto.excerpt ?? summary.excerpt,
+    category: dto.categoryId
+      ? { id: String(dto.categoryId), label: dto.category }
+      : { id: dto.category, label: dto.category },
     tags: Array.isArray(dto.tags) ? dto.tags : summary.tags,
     status: normalizeStatus(dto.status),
     author: {
@@ -860,7 +873,7 @@ export async function fetchArticleById(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
     }
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       const mock = buildMockArticleDetail(id)
       if (mock) return mock
       throw new ApiError(`Article #${id} was not found.`, 404)
@@ -872,7 +885,7 @@ export async function fetchArticleById(
 
   if (!response.ok) {
     if (
-      import.meta.env.DEV &&
+      USE_MOCK_API &&
       ((response.status >= 500 && !contentType.includes('application/json')) ||
         (response.status === 404 && import.meta.env.VITE_BYPASS_AUTH === 'true'))
     ) {
@@ -898,7 +911,7 @@ export async function fetchArticleById(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       const mock = buildMockArticleDetail(id)
       if (mock) return mock
       throw new ApiError(`Article #${id} was not found.`, 404)
@@ -907,7 +920,13 @@ export async function fetchArticleById(
   }
 
   const payload = (await response.json()) as ExtendedBackendArticleDetailDto
-  return mapBackendArticleDetail(payload)
+  const files = await fetch(`${API_BASE_URL}/api/articles/${id}/attachments`, {
+    headers: getAuthHeaders(),
+    signal,
+  })
+  if (!files.ok) throw await parseErrorResponse(files, 'Unable to list article attachments.')
+  const attachments = ((await files.json()) as BackendAttachmentDto[]).map(mapAttachment)
+  return { ...mapBackendArticleDetail(payload), attachments }
 }
 
 export async function deleteArticle(id: number): Promise<void> {
@@ -923,7 +942,7 @@ export async function deleteArticle(id: number): Promise<void> {
       headers: getAuthHeaders(),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       removeLocalMock()
       return
     }
@@ -932,7 +951,7 @@ export async function deleteArticle(id: number): Promise<void> {
 
   if (!response.ok) {
     if (
-      import.meta.env.DEV &&
+      USE_MOCK_API &&
       (response.status === 404 || response.status === 405 || response.status >= 500)
     ) {
       removeLocalMock()
@@ -981,7 +1000,7 @@ function upsertMockArticle(
 }
 
 function shouldFallbackMutationInDev(response: Response): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!USE_MOCK_API) return false
   const contentType = response.headers.get('content-type') ?? ''
   if (response.status === 404 || response.status === 405) return true
   if (response.status >= 500 && !contentType.includes('application/json')) return true
@@ -1005,10 +1024,10 @@ export async function createArticle(
         ...getAuthHeaders(),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(dto),
+      body: JSON.stringify(articlePayload(dto)),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return createLocalMock()
     }
     throw new ApiError('Unable to reach the articles API.', 0)
@@ -1033,7 +1052,7 @@ export async function createArticle(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return createLocalMock()
     }
     throw new ApiError('Unexpected response format from articles API.', response.status)
@@ -1045,7 +1064,6 @@ export async function createArticle(
     ...mapped,
     excerpt: dto.excerpt?.trim() || mapped.excerpt,
     tags: dto.tags && dto.tags.length > 0 ? dto.tags : mapped.tags,
-    status: dto.status ?? mapped.status,
   }
 }
 
@@ -1061,10 +1079,10 @@ export async function updateArticle(
         ...getAuthHeaders(),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(dto),
+      body: JSON.stringify(articlePayload(dto)),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return upsertMockArticle(id, dto)
     }
     throw new ApiError('Unable to reach the articles API.', 0)
@@ -1089,7 +1107,7 @@ export async function updateArticle(
   }
 
   if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return upsertMockArticle(id, dto)
     }
     throw new ApiError('Unexpected response format from articles API.', response.status)
@@ -1101,7 +1119,6 @@ export async function updateArticle(
     ...mapped,
     excerpt: dto.excerpt?.trim() || mapped.excerpt,
     tags: dto.tags && dto.tags.length > 0 ? dto.tags : mapped.tags,
-    status: dto.status ?? mapped.status,
   }
 }
 
@@ -1126,12 +1143,13 @@ async function transitionArticleStatus(
 
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}/api/articles/${id}/${action}`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
+    response = await fetch(`${API_BASE_URL}/api/articles/${id}/status`, {
+      method: 'PATCH',
+      headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: STATUS_CODES[targetStatus] }),
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       return applyLocalMock()
     }
     throw new ApiError('Unable to reach the articles API.', 0)
@@ -1202,7 +1220,11 @@ export async function fetchCategoriesAndTags(
       }),
     ])
 
-    let categories = fallbackCategories
+    if (!USE_MOCK_API && (!catRes.ok || !tagRes.ok)) {
+      throw await parseErrorResponse(!catRes.ok ? catRes : tagRes)
+    }
+
+    let categories = USE_MOCK_API ? fallbackCategories : []
     if (catRes.ok && (catRes.headers.get('content-type') ?? '').includes('application/json')) {
       const rawCats = (await catRes.json()) as Array<{
         id?: string | number
@@ -1212,13 +1234,13 @@ export async function fetchCategoriesAndTags(
       }>
       if (Array.isArray(rawCats) && rawCats.length > 0) {
         categories = rawCats.map((cat) => ({
-          id: String(cat.slug ?? cat.id ?? slugify(cat.name ?? cat.label ?? 'general')),
+          id: String(cat.id ?? cat.slug ?? slugify(cat.name ?? cat.label ?? 'general')),
           label: cat.name ?? cat.label ?? String(cat.id ?? 'General'),
         }))
       }
     }
 
-    let tags = fallbackTags
+    let tags = USE_MOCK_API ? fallbackTags : []
     if (tagRes.ok && (tagRes.headers.get('content-type') ?? '').includes('application/json')) {
       const rawTags = (await tagRes.json()) as Array<string | { name?: string; slug?: string }>
       if (Array.isArray(rawTags) && rawTags.length > 0) {
@@ -1233,7 +1255,8 @@ export async function fetchCategoriesAndTags(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
     }
-    return { categories: fallbackCategories, tags: fallbackTags }
+    if (USE_MOCK_API) return { categories: fallbackCategories, tags: fallbackTags }
+    throw error
   }
 }
 
@@ -1329,30 +1352,14 @@ export async function exportArticle(
   article: ArticleDetailDto,
   format: ArticleExportFormat,
 ): Promise<void> {
-  try {
-    const response = await fetch(
-      `${API_BASE_URL}/api/articles/${article.id}/export?format=${encodeURIComponent(format)}`,
-      {
-        method: 'GET',
-        headers: getAuthHeaders('*/*'),
-      },
-    )
-
-    if (response.ok) {
-      const contentType = response.headers.get('content-type') ?? ''
-      if (!contentType.includes('text/html')) {
-        const blob = await response.blob()
-        const ext = format === 'markdown' ? 'md' : format
-        triggerBrowserDownload(blob, `${article.slug || `article-${article.id}`}.${ext}`)
-        return
-      }
-    }
-  } catch {
-    // Fall through to client-side serialization fallback
-  }
-
   const { blob, filename } = serializeArticleForExport(article, format)
   triggerBrowserDownload(blob, filename)
+}
+
+export async function fetchAttachmentPreview(path: string, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(apiFileUrl(path), { headers: getAuthHeaders('*/*'), signal })
+  if (!response.ok) throw await parseErrorResponse(response)
+  return response.blob()
 }
 
 export async function downloadAttachment(
@@ -1365,7 +1372,7 @@ export async function downloadAttachment(
 
   try {
     const response = await fetch(
-      endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint}`,
+      apiFileUrl(endpoint),
       {
         method: 'GET',
         headers: getAuthHeaders('*/*'),
@@ -1415,7 +1422,7 @@ export async function deleteAttachment(
       },
     )
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       mockDeletedAttachmentIds.add(attachmentId)
       return
     }
@@ -1424,7 +1431,7 @@ export async function deleteAttachment(
 
   if (!response.ok) {
     if (
-      import.meta.env.DEV &&
+      USE_MOCK_API &&
       (response.status === 404 || response.status === 405 || response.status >= 500)
     ) {
       mockDeletedAttachmentIds.add(attachmentId)

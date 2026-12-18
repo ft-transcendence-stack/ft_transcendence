@@ -49,7 +49,9 @@ The API uses PostgreSQL through EF Core. Set `ConnectionStrings__DefaultConnecti
 dotnet ef database update --project backend/src/OnBoardMe.Infrastructure --startup-project backend/src/OnBoardMe.Api
 ```
 
-For a local Compose start, copy `.env.example` to `.env`, supply `POSTGRES_PASSWORD` and `JWT_SECRET_KEY`, and run `docker compose up --build`. The development proxy serves the app at `http://localhost/`, readiness at `/api/health/ready`, and Swagger at `/swagger/`.
+For a local Compose start, copy `.env.example` to `.env`, supply `POSTGRES_PASSWORD` and `JWT_SECRET_KEY`, and run `docker compose up --build`. The development proxy serves the app at `http://localhost:8088/`, readiness at `/api/health/ready`, and Swagger at `/swagger/`. Set `HOST_HTTP_PORT` in `.env` to change the host port.
+
+For Vite without Compose, start the API on `http://localhost:8080` (`dotnet run --project backend/src/OnBoardMe.Api -- --urls http://localhost:8080`) and run `npm run dev` in `frontend/`. Leave `VITE_API_BASE_URL` unset to use the same-origin proxy; for a separate API host use its origin, such as `https://api.example.com`. `VITE_BYPASS_AUTH=true` is for the local mock demo only.
 
 In Development, Swagger is available at `/swagger/` and the OpenAPI JSON at `/swagger/v1/swagger.json`. Set `Swagger__Enabled=true` to publish it in another environment. REST errors use `application/problem+json` with a `traceId` and optional field-level `errors`. Same-origin frontend traffic works through the proxy; for a separate frontend origin, configure `Frontend__AllowedOrigins__0` (and subsequent indexed entries) with exact origins.
 
@@ -101,6 +103,43 @@ Pass the current JWT through the client's `accessTokenFactory`. On reconnect, re
 | `/hub/notifications` | `JoinArticleRoom(articleId)` and `LeaveArticleRoom(articleId)` take an ID as a string. `GetOnlineFriends()` returns online friend IDs. | `CommentAdded` / `CommentUpdated` (comment DTO), `CommentDeleted` (ID and article ID), `ArticleCreated` / `ArticleUpdated` / `ArticleStatusChanged` (public article DTO), `ArticleDeleted` (ID), `UserOnline` / `UserOffline`, `NewChatMessage` (message DTO) |
 
 The inbox at `/api/notifications` persists activity with the database change. Public catalog and article changes notify all accounts; private article changes notify the author and administrators. Comments and attachments notify the affected article participants, friend activity notifies the affected participants, and messages, account changes, and key changes notify the affected account. Inbox messages omit private content and key material. `/hub/notifications` emits `NotificationReceived`, `NotificationRead`, `AllNotificationsRead`, and `NotificationDeleted` to the affected user's connections. Treat notification IDs as unique and reload the inbox after reconnect.
+
+## Tests
+
+Run these commands from the repository root:
+
+```sh
+dotnet test backend/OnBoardMe.sln
+npm --prefix frontend ci
+npm --prefix frontend test
+```
+
+The unit tests cover backend access rules, password verification, signing settings, presence, uploads, and frontend API adapters. They do not need Docker or a database.
+
+For a quick read-only smoke check of the running app, use:
+
+```sh
+npm --prefix frontend run test:smoke
+```
+
+The smoke suite checks the React entry point and a deep link, API readiness, and anonymous access responses. It defaults to `http://localhost:8088`; set `SMOKE_BASE_URL` to check a different deployment.
+
+With Docker Desktop or Docker Engine running and Docker Compose 2.24.4 or newer, run the isolated suites:
+
+```sh
+npm --prefix frontend run test:environment
+npm --prefix frontend run test:database
+npm --prefix frontend exec -- playwright install chromium --only-shell
+npm --prefix frontend run test:e2e
+```
+
+On Linux CI, add `--with-deps` to install Chromium's system dependencies. To use an existing Chrome installation instead, set `E2E_BROWSER_CHANNEL=chrome`.
+
+- **Environment:** checks Nginx routing, OpenAPI, auth and file permissions, WebSocket chat and stored history, API key quotas, and database outage recovery.
+- **Database:** checks the applied EF migrations, PostgreSQL uniqueness, foreign keys and cascades, and data persistence after replacing the database container.
+- **End to end:** drives React in headless Chromium for registration, sign-in, saving and publishing a draft, search, comments, friend requests, chat, and API key creation and revocation.
+
+Each isolated suite uses a fresh PostgreSQL volume, temporary credentials, and an automatically assigned loopback port. It removes its containers and volume on exit without using your local `.env` or development database. The first run can take a few minutes while Docker builds the images.
 
 ## Repository Structure
 

@@ -216,7 +216,7 @@ export function ApiKeysPage() {
             Auth Header
           </p>
           <p className="mt-1 font-mono text-xs text-zinc-900 dark:text-zinc-100">
-            X-API-Key: obm_live_...
+            X-API-Key: your-key
           </p>
         </div>
         <div>
@@ -224,7 +224,7 @@ export function ApiKeysPage() {
             Default Quota
           </p>
           <p className="mt-1 font-mono text-xs text-zinc-900 dark:text-zinc-100">
-            60 req/min · Sliding window
+            60 req/min · Fixed window
           </p>
         </div>
         <div>
@@ -232,7 +232,7 @@ export function ApiKeysPage() {
             Public Endpoints
           </p>
           <p className="mt-1 font-mono text-xs text-zinc-900 dark:text-zinc-100">
-            GET /api/articles · GET /api/health
+            /api/public/v1/articles · /categories · /tags
           </p>
         </div>
       </div>
@@ -267,7 +267,7 @@ export function ApiKeysPage() {
             <thead className="border-b border-zinc-200 bg-zinc-50 font-mono text-[11px] uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Name</th>
-                <th className="px-4 py-2.5 font-medium">Key Prefix</th>
+                <th className="px-4 py-2.5 font-medium">Key Reference</th>
                 <th className="px-4 py-2.5 font-medium">Quota</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>
                 <th className="px-4 py-2.5 font-medium">Created</th>

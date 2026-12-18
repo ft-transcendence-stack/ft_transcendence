@@ -13,11 +13,12 @@ import {
   X,
 } from 'lucide-react'
 import {
-  ARTICLE_CATEGORIES,
   ARTICLE_SUBCATEGORIES,
   fetchArticles,
+  fetchCategoriesAndTags,
   getCategoryLabel,
   type ArticleSearchParams,
+  type ArticleCategoryRef,
   type ArticleSortBy,
   type ArticleSortOrder,
   type ArticleSummaryDto,
@@ -278,6 +279,15 @@ export function KnowledgeBasePage() {
     return () => controller.abort()
   }, [queryKey, requestParams])
 
+  const [availableCategories, setAvailableCategories] = useState<ArticleCategoryRef[]>([])
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchCategoriesAndTags(controller.signal)
+      .then((result) => setAvailableCategories(result.categories))
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [])
+
   const isLoading = fetchState.key !== queryKey
   const errorMessage = fetchState.key === queryKey ? fetchState.error : null
   const result = fetchState.key === queryKey ? fetchState.data : null
@@ -293,11 +303,12 @@ export function KnowledgeBasePage() {
 
   const activeSubcategoryOption = useMemo(() => {
     if (!urlCategory) return null
-    const isTopLevel = ARTICLE_CATEGORIES.some((cat) => cat.id === urlCategory)
+    const isTopLevel = availableCategories.some((cat) => cat.id === urlCategory)
     if (isTopLevel) return null
     const knownSub = ARTICLE_SUBCATEGORIES.find((cat) => cat.id === urlCategory)
     return knownSub ?? { id: urlCategory, label: getCategoryLabel(urlCategory) }
-  }, [urlCategory])
+  }, [urlCategory, availableCategories])
+  const categoryLabel = availableCategories.find((category) => category.id === urlCategory)?.label ?? getCategoryLabel(urlCategory)
 
   const handleResetFilters = () => {
     setSearchInput('')
@@ -396,7 +407,7 @@ export function KnowledgeBasePage() {
               className="w-full sm:w-44"
             >
               <option value="">All Categories</option>
-              {ARTICLE_CATEGORIES.map((category) => (
+              {availableCategories.map((category) => (
                 <option key={category.id} value={category.id}>
                   {category.label}
                 </option>
@@ -436,11 +447,11 @@ export function KnowledgeBasePage() {
             {urlCategory && (
               <span className="inline-flex items-center gap-1 rounded-sm border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
                 <span className="font-mono text-[10px] text-zinc-500">cat:</span>
-                <span>{getCategoryLabel(urlCategory)}</span>
+                <span>{categoryLabel}</span>
                 <button
                   type="button"
                   onClick={() => handleCategoryChange('')}
-                  aria-label={`Remove category filter ${getCategoryLabel(urlCategory)}`}
+                  aria-label={`Remove category filter ${categoryLabel}`}
                   className="ml-0.5 cursor-pointer rounded-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
                 >
                   <X className="size-3" />

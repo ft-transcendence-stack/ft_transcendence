@@ -1,3 +1,5 @@
+import { API_BASE_URL } from '@/api/config'
+
 export type UserRole = 1 | 2 | 3 | 'Member' | 'Moderator' | 'Admin'
 
 export interface LoginRequestDto {
@@ -32,6 +34,7 @@ export interface CurrentUserDto {
 
 export interface ApiErrorPayload {
   message?: string
+  detail?: string
   title?: string
   errors?: Record<string, string[]>
 }
@@ -59,7 +62,6 @@ export function formatUserRole(role: UserRole): 'Member' | 'Moderator' | 'Admin'
 }
 
 const TOKEN_STORAGE_KEY = 'onboardme_access_token'
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
 export function getStoredToken(): string | null {
   try {
@@ -85,16 +87,17 @@ export function clearStoredToken(): void {
   }
 }
 
-async function parseErrorResponse(response: Response): Promise<ApiError> {
+export async function parseErrorResponse(response: Response, fallback?: string): Promise<ApiError> {
   const fallbackMessage =
-    response.status >= 500
+    fallback ?? (response.status >= 500
       ? 'Server error. Please try again shortly.'
-      : `Request failed with status ${response.status}.`
+      : `Request failed with status ${response.status}.`)
 
   try {
     const payload = (await response.json()) as ApiErrorPayload
-    if (payload.message) {
-      return new ApiError(payload.message, response.status, payload.errors)
+    const detail = payload.detail ?? payload.message
+    if (detail) {
+      return new ApiError(detail, response.status, payload.errors)
     }
     if (payload.errors) {
       const firstError = Object.values(payload.errors).flat()[0]

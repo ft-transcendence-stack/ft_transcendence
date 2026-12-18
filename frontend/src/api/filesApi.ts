@@ -2,9 +2,12 @@ import {
   formatFileSize,
   registerMockAttachment,
   removeMockAttachment,
+  mapAttachment,
   type ArticleAttachmentDto,
+  type BackendAttachmentDto,
 } from '@/api/articlesApi'
 import { ApiError, getStoredToken } from '@/api/authApi'
+import { API_BASE_URL, USE_MOCK_API } from '@/api/config'
 
 export const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024 // 10 MB
 
@@ -12,37 +15,17 @@ export const ALLOWED_ATTACHMENT_EXTENSIONS = [
   '.png',
   '.jpg',
   '.jpeg',
-  '.gif',
   '.webp',
-  '.svg',
   '.pdf',
-  '.md',
-  '.markdown',
   '.txt',
-  '.json',
-  '.csv',
-  '.yml',
-  '.yaml',
-  '.zip',
 ] as const
 
 export const ALLOWED_ATTACHMENT_MIME_TYPES = new Set<string>([
   'image/png',
   'image/jpeg',
-  'image/gif',
   'image/webp',
-  'image/svg+xml',
   'application/pdf',
-  'text/markdown',
-  'text/x-markdown',
   'text/plain',
-  'application/json',
-  'text/csv',
-  'text/yaml',
-  'application/x-yaml',
-  'application/yaml',
-  'application/zip',
-  'application/x-zip-compressed',
 ])
 
 export const ATTACHMENT_ACCEPT_ATTRIBUTE = ALLOWED_ATTACHMENT_EXTENSIONS.join(',')
@@ -84,18 +67,16 @@ export function validateAttachmentFile(file: File): FileValidationResult {
   const extensionAllowed = (ALLOWED_ATTACHMENT_EXTENSIONS as readonly string[]).includes(ext)
   const mimeAllowed = file.type ? ALLOWED_ATTACHMENT_MIME_TYPES.has(file.type.toLowerCase()) : false
 
-  if (!extensionAllowed && !mimeAllowed) {
+  if (!extensionAllowed || (file.type && !mimeAllowed && file.type !== 'application/octet-stream')) {
     return {
       valid: false,
-      reason: `Unsupported file type (${ext || file.type || 'unknown'}). Allowed: images, PDF, MD/TXT, JSON/CSV/YAML, ZIP.`,
+      reason: `Unsupported file type (${ext || file.type || 'unknown'}). Allowed: PNG, JPEG, WebP, PDF, and TXT.`,
     }
   }
 
   return { valid: true }
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
 let nextMockAttachmentId = 9000
 
@@ -223,9 +204,9 @@ export async function uploadAttachment(
             return
           }
           try {
-            const parsed = JSON.parse(xhr.responseText) as ArticleAttachmentDto
+            const parsed = JSON.parse(xhr.responseText) as BackendAttachmentDto
             onProgress?.(100)
-            resolve(parsed)
+            resolve(mapAttachment(parsed))
           } catch {
             reject(new ApiError('Invalid JSON response from upload endpoint.', xhr.status))
           }
@@ -250,7 +231,7 @@ export async function uploadAttachment(
     return result
   } catch (error) {
     const isDevFallbackCandidate =
-      import.meta.env.DEV &&
+      USE_MOCK_API &&
       error instanceof ApiError &&
       (error.status === 0 || error.status === 404 || error.status === 405 || error.status >= 500)
 
@@ -284,7 +265,7 @@ export async function deleteAttachment(
       headers,
     })
   } catch {
-    if (import.meta.env.DEV) {
+    if (USE_MOCK_API) {
       removeMockAttachment(fileId, articleId)
       return
     }
@@ -293,7 +274,7 @@ export async function deleteAttachment(
 
   if (!response.ok) {
     if (
-      import.meta.env.DEV &&
+      USE_MOCK_API &&
       (response.status === 404 || response.status === 405 || response.status >= 500)
     ) {
       removeMockAttachment(fileId, articleId)

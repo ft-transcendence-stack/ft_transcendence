@@ -18,14 +18,18 @@ export default defineConfig({
     host: true,
     port: 3000,
     proxy: {
-      '/api': {
+      '^/api/': {
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
-      '/hub': {
+      '^/hub/': {
+        target: 'http://localhost:8080',
+        changeOrigin: false,
+        ws: true,
+      },
+      '^/swagger(?:/|$)': {
         target: 'http://localhost:8080',
         changeOrigin: true,
-        ws: true,
       },
     },
   },

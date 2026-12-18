@@ -16,6 +16,7 @@ import {
   type LoginRequestDto,
   type RegisterRequestDto,
 } from '@/api/authApi'
+import { apiFileUrl, USE_MOCK_API } from '@/api/config'
 import { AuthContext, type AuthContextValue, type AuthUser } from '@/context/useAuth'
 
 function mapAuthResponse(dto: AuthResponseDto): AuthUser {
@@ -24,7 +25,7 @@ function mapAuthResponse(dto: AuthResponseDto): AuthUser {
     username: dto.username,
     email: dto.email,
     role: formatUserRole(dto.role),
-    avatarUrl: dto.avatarUrl,
+    avatarUrl: dto.avatarUrl ? apiFileUrl(dto.avatarUrl) : null,
     isOnline: true,
   }
 }
@@ -35,13 +36,12 @@ function mapCurrentUser(dto: CurrentUserDto): AuthUser {
     username: dto.username,
     email: dto.email,
     role: formatUserRole(dto.role),
-    avatarUrl: dto.avatarUrl,
+    avatarUrl: dto.avatarUrl ? apiFileUrl(dto.avatarUrl) : null,
     isOnline: dto.isOnline,
   }
 }
 
-const IS_DEV_AUTH_BYPASS =
-  import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true'
+const IS_DEV_AUTH_BYPASS = USE_MOCK_API
 
 const DEV_BYPASS_USER: AuthUser = {
   id: 1,

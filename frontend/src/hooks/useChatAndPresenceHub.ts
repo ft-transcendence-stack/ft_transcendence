@@ -5,6 +5,8 @@ import {
 } from '@microsoft/signalr'
 import { getStoredToken } from '@/api/authApi'
 import type { ChatMessageDto } from '@/api/chatApi'
+import { API_BASE_URL } from '@/api/config'
+import { fetchFriends } from '@/api/friendsApi'
 
 export type HubConnectionStatus = 'Connected' | 'Reconnecting' | 'Disconnected'
 
@@ -13,18 +15,17 @@ interface UseChatAndPresenceHubOptions {
   initialOnlineUserIds?: number[]
   onMessageReceived?: (message: ChatMessageDto) => void
   onMessagesRead?: (peerUserId: number) => void
+  onReconnected?: () => void
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
-
-const CHAT_PRESENCE_HUB_URL = `${API_BASE_URL}/hub/notifications`
+const CHAT_PRESENCE_HUB_URL = `${API_BASE_URL}/hub/chat`
 
 export function useChatAndPresenceHub({
   enabled = true,
   initialOnlineUserIds,
   onMessageReceived,
   onMessagesRead,
+  onReconnected,
 }: UseChatAndPresenceHubOptions = {}): {
   connectionStatus: HubConnectionStatus
   onlineUserIds: Set<number>
@@ -37,10 +38,12 @@ export function useChatAndPresenceHub({
 
   const onMessageRef = useRef(onMessageReceived)
   const onReadRef = useRef(onMessagesRead)
+  const onReconnectedRef = useRef(onReconnected)
 
   useEffect(() => {
     onMessageRef.current = onMessageReceived
     onReadRef.current = onMessagesRead
+    onReconnectedRef.current = onReconnected
   })
 
   useEffect(() => {
@@ -128,7 +131,12 @@ export function useChatAndPresenceHub({
     })
 
     connection.onreconnected(() => {
-      if (!isDisposed) setConnectionStatus('Connected')
+      if (isDisposed) return
+      setConnectionStatus('Connected')
+      onReconnectedRef.current?.()
+      void fetchFriends().then((friends) => {
+        if (!isDisposed) setOnlineOverrides(new Map(friends.map((friend) => [friend.id, friend.isOnline])))
+      }).catch(() => undefined)
     })
 
     connection.onclose(() => {

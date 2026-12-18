@@ -34,6 +34,10 @@ function HealthStatusBadge({ status }: { status: HealthStatus }) {
       dot: 'bg-destructive',
       badge: 'border-destructive/40 bg-destructive/10 text-destructive',
     },
+    Unknown: {
+      dot: 'bg-zinc-400',
+      badge: 'border-zinc-300 text-zinc-500',
+    },
   }[status]
 
   return (
@@ -79,7 +83,7 @@ export function SystemHealthPage() {
     setIsLoading(true)
     setError(null)
 
-    fetchSystemHealth({ force: true })
+    fetchSystemHealth()
       .then((nextReport) => {
         if (!mountedRef.current) return
         setReport(nextReport)
@@ -103,7 +107,7 @@ export function SystemHealthPage() {
     mountedRef.current = true
     inFlightRef.current = true
 
-    fetchSystemHealth({ force: false })
+    fetchSystemHealth()
       .then((nextReport) => {
         if (!mountedRef.current) return
         setReport(nextReport)
@@ -167,7 +171,7 @@ export function SystemHealthPage() {
             Health Endpoint
           </p>
           <p className="mt-1 font-mono text-xs text-zinc-900 dark:text-zinc-100">
-            GET /api/health
+            GET /api/health · /api/health/ready
           </p>
         </div>
         <div>

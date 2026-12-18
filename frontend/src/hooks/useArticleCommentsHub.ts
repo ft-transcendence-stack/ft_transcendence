@@ -6,6 +6,7 @@ import {
 } from '@microsoft/signalr'
 import { getStoredToken } from '@/api/authApi'
 import type { CommentDto } from '@/api/commentsApi'
+import { API_BASE_URL } from '@/api/config'
 
 export type SignalRConnectionStatus = 'Connected' | 'Reconnecting' | 'Disconnected'
 
@@ -15,10 +16,8 @@ interface UseArticleCommentsHubOptions {
   onCommentCreated?: (comment: CommentDto) => void
   onCommentUpdated?: (comment: CommentDto) => void
   onCommentDeleted?: (commentId: number) => void
+  onReconnected?: () => void
 }
-
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
 const NOTIFICATION_HUB_URL = `${API_BASE_URL}/hub/notifications`
 
@@ -28,6 +27,7 @@ export function useArticleCommentsHub({
   onCommentCreated,
   onCommentUpdated,
   onCommentDeleted,
+  onReconnected,
 }: UseArticleCommentsHubOptions): { connectionStatus: SignalRConnectionStatus } {
   const [connectionStatus, setConnectionStatus] =
     useState<SignalRConnectionStatus>('Disconnected')
@@ -35,11 +35,13 @@ export function useArticleCommentsHub({
   const onCreatedRef = useRef(onCommentCreated)
   const onUpdatedRef = useRef(onCommentUpdated)
   const onDeletedRef = useRef(onCommentDeleted)
+  const onReconnectedRef = useRef(onReconnected)
 
   useEffect(() => {
     onCreatedRef.current = onCommentCreated
     onUpdatedRef.current = onCommentUpdated
     onDeletedRef.current = onCommentDeleted
+    onReconnectedRef.current = onReconnected
   })
 
   useEffect(() => {
@@ -84,8 +86,7 @@ export function useArticleCommentsHub({
       }
     }
 
-    connection.on('CommentCreated', handleIncomingComment)
-    connection.on('ReceiveComment', handleIncomingComment)
+    connection.on('CommentAdded', handleIncomingComment)
     connection.on('CommentUpdated', handleUpdatedComment)
     connection.on('CommentDeleted', handleDeletedComment)
 
@@ -98,8 +99,10 @@ export function useArticleCommentsHub({
     connection.onreconnected(() => {
       if (!isDisposed) {
         setConnectionStatus('Connected')
-        connection.invoke('JoinArticleRoom', roomId).catch(() => {
-          // Ignore transient room re-join errors
+        void connection.invoke('JoinArticleRoom', roomId).then(() => {
+          if (!isDisposed) onReconnectedRef.current?.()
+        }).catch(() => {
+          if (!isDisposed) setConnectionStatus('Disconnected')
         })
       }
     })
@@ -129,8 +132,7 @@ export function useArticleCommentsHub({
 
     return () => {
       isDisposed = true
-      connection.off('CommentCreated', handleIncomingComment)
-      connection.off('ReceiveComment', handleIncomingComment)
+      connection.off('CommentAdded', handleIncomingComment)
       connection.off('CommentUpdated', handleUpdatedComment)
       connection.off('CommentDeleted', handleDeletedComment)
 

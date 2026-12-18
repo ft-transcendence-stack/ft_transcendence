@@ -633,13 +633,13 @@ export function AppShell({
     if (onMarkNotificationsRead) {
       onMarkNotificationsRead()
     } else {
-      void liveNotifications.markAllRead()
+      void liveNotifications.markAllRead().catch(() => undefined)
     }
   }
 
   const handleSelectNotification = (item: NotificationItem) => {
     if (!providedNotifications) {
-      void liveNotifications.markOneRead(item.id)
+      void liveNotifications.markOneRead(item.id).catch(() => undefined)
     }
     if (item.relatedEntityType === 'Article' && item.relatedEntityId) {
       navigate(`/articles/${item.relatedEntityId}`)

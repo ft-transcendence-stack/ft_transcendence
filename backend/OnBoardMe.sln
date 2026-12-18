@@ -11,6 +11,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OnBoardMe.Infrastructure", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OnBoardMe.Api", "src\OnBoardMe.Api\OnBoardMe.Api.csproj", "{F588A618-894D-47ED-82D8-DFC96602AB29}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OnBoardMe.UnitTests", "tests\OnBoardMe.UnitTests\OnBoardMe.UnitTests.csproj", "{2102FD01-820A-4E13-95E0-63B90169E2E2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,6 +23,10 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{2102FD01-820A-4E13-95E0-63B90169E2E2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2102FD01-820A-4E13-95E0-63B90169E2E2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2102FD01-820A-4E13-95E0-63B90169E2E2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2102FD01-820A-4E13-95E0-63B90169E2E2}.Release|Any CPU.Build.0 = Release|Any CPU
 		{27986C3C-5BD5-456B-BA27-715A17D4E120}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{27986C3C-5BD5-456B-BA27-715A17D4E120}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{27986C3C-5BD5-456B-BA27-715A17D4E120}.Debug|x64.ActiveCfg = Debug|Any CPU

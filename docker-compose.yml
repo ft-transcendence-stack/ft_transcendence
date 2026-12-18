@@ -12,7 +12,7 @@ services:
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 3s
       retries: 12
@@ -33,6 +33,19 @@ services:
         condition: service_healthy
     expose:
       - "8080"
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080;
+          printf 'GET /api/health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r protocol status rest <&3;
+          test "$$status" = 200
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   frontend:
     build:
@@ -42,19 +55,27 @@ services:
     restart: always
     expose:
       - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   proxy:
     image: nginx:alpine
     container_name: onboardme_proxy
     restart: always
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HOST_HTTP_PORT:-8088}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - backend
-      - frontend
+      backend:
+        condition: service_healthy
+        restart: true
+      frontend:
+        condition: service_healthy
+        restart: true
     networks:
       default:
         ipv4_address: 172.29.87.2
@@ -64,6 +85,7 @@ networks:
     ipam:
       config:
         - subnet: 172.29.87.0/24
+          ip_range: 172.29.87.128/25
 
 volumes:
   pgdata:

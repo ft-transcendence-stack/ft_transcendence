@@ -303,6 +303,7 @@ export function DirectChatPage() {
     initialOnlineUserIds: initialOnlineIds,
     onMessageReceived: handleIncomingMessage,
     onMessagesRead: handleMessagesRead,
+    onReconnected: () => setRetryNonce((value) => value + 1),
   })
 
   const filteredConversations = useMemo(() => {

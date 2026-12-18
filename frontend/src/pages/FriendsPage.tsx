@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useAuth } from '@/context/useAuth'
 import { useChatAndPresenceHub } from '@/hooks/useChatAndPresenceHub'
 import { cn } from '@/lib/utils'
 
@@ -92,6 +93,8 @@ function ListSkeleton({ rows = 4 }: { rows?: number }) {
 }
 
 export function FriendsPage() {
+  const { user } = useAuth()
+  const currentUserId = user?.id
   const [activeTab, setActiveTab] = useState<FriendsTab>('friends')
   const [friendFilter, setFriendFilter] = useState('')
   const [discoverQuery, setDiscoverQuery] = useState('')
@@ -156,9 +159,9 @@ export function FriendsPage() {
   })
 
   useEffect(() => {
-    if (activeTab !== 'discover') return
+    if (activeTab !== 'discover' || friendsData.key !== listKey) return
     const controller = new AbortController()
-    searchUsers(debouncedDiscover, controller.signal)
+    searchUsers(debouncedDiscover, controller.signal, friendsData.friends, friendsData.requests, currentUserId)
       .then((items) => {
         setDiscoverState({ key: discoverKey, items, error: null })
       })
@@ -168,7 +171,7 @@ export function FriendsPage() {
         setDiscoverState({ key: discoverKey, items: [], error: message })
       })
     return () => controller.abort()
-  }, [activeTab, debouncedDiscover, discoverKey])
+  }, [activeTab, debouncedDiscover, discoverKey, friendsData, listKey, currentUserId])
 
   const isLoadingFriends = friendsData.key !== listKey
   const friends = friendsData.friends
@@ -224,11 +227,11 @@ export function FriendsPage() {
     }
   }
 
-  const handleDeclineOrCancel = async (requestId: number) => {
+  const handleDeclineOrCancel = async (requestId: number, direction: FriendRequestDto['direction']) => {
     setActionError(null)
     setBusyKey(`decline-${requestId}`)
     try {
-      await declineOrCancelFriendRequest(requestId)
+      await declineOrCancelFriendRequest(requestId, direction)
       triggerRefresh()
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Failed to update request.')
@@ -537,7 +540,7 @@ export function FriendsPage() {
                         variant="outline"
                         size="xs"
                         disabled={busyKey !== null}
-                        onClick={() => void handleDeclineOrCancel(req.id)}
+                         onClick={() => void handleDeclineOrCancel(req.id, req.direction)}
                       >
                         {busyKey === `decline-${req.id}` ? (
                           <Loader2 className="animate-spin" />
@@ -595,7 +598,7 @@ export function FriendsPage() {
                       variant="outline"
                       size="xs"
                       disabled={busyKey !== null}
-                      onClick={() => void handleDeclineOrCancel(req.id)}
+                       onClick={() => void handleDeclineOrCancel(req.id, req.direction)}
                     >
                       {busyKey === `decline-${req.id}` ? (
                         <Loader2 className="animate-spin" />

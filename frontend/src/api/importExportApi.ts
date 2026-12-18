@@ -1,10 +1,6 @@
-import {
-  createArticle,
-  fetchArticles,
-  fetchCategoriesAndTags,
-  type ArticleStatus,
-} from '@/api/articlesApi'
-import { ApiError, getStoredToken } from '@/api/authApi'
+import { fetchCategoriesAndTags, type ArticleStatus } from '@/api/articlesApi'
+import { ApiError, getStoredToken, parseErrorResponse } from '@/api/authApi'
+import { API_BASE_URL } from '@/api/config'
 
 export type ExportFormat = 'json' | 'csv'
 export type ExportScope = 'articles' | 'categories-tags'
@@ -35,22 +31,15 @@ export interface ImportValidationReport {
 
 export interface ImportResultDto {
   importedCount: number
-  skippedCount: number
-  importedAtUtc: string
+  alreadyImported: boolean
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
+const MAX_IMPORT_ROWS = 250
 
-const MAX_IMPORT_FILE_SIZE_BYTES = 10 * 1024 * 1024 // 10 MB
-
-function getAuthHeaders(withJson = false): Record<string, string> {
+function getAuthHeaders(): Record<string, string> {
   const token = getStoredToken()
   const headers: Record<string, string> = { Accept: '*/*' }
-  if (withJson) {
-    headers['Content-Type'] = 'application/json'
-    headers.Accept = 'application/json'
-  }
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }
@@ -69,7 +58,8 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 function csvCell(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`
+  const prefix = /^(?:['\t\r\n]|\s*[=+\-@])/.test(value) ? "'" : ''
+  return `"${prefix}${value.replace(/"/g, '""')}"`
 }
 
 export async function exportWorkspaceData(
@@ -79,82 +69,34 @@ export async function exportWorkspaceData(
   const dateStamp = new Date().toISOString().slice(0, 10)
   const filename = `onboardme-${scope}-${dateStamp}.${format}`
 
-  // Try backend export endpoint first
-  try {
-    const response = await fetch(
-      `${API_BASE_URL}/api/export?scope=${encodeURIComponent(scope)}&format=${encodeURIComponent(format)}`,
-      {
-        method: 'GET',
-        headers: getAuthHeaders(),
-      },
-    )
-    if (response.ok) {
-      const contentType = response.headers.get('content-type') ?? ''
-      if (!contentType.includes('text/html')) {
-        const blob = await response.blob()
-        triggerDownload(blob, filename)
-        const countHeader = response.headers.get('x-export-count')
-        return {
-          filename,
-          recordCount: countHeader ? Number.parseInt(countHeader, 10) || 0 : 0,
-        }
-      }
-    }
-  } catch {
-    // Fall through to client-side export generation
-  }
-
   if (scope === 'articles') {
-    const page = await fetchArticles({ page: 1, pageSize: 100 })
-    const rows = page.items
-
-    if (format === 'json') {
-      const payload = JSON.stringify(
-        {
-          exportedAtUtc: new Date().toISOString(),
-          scope,
-          totalCount: rows.length,
-          articles: rows.map((a) => ({
-            id: a.id,
-            title: a.title,
-            slug: a.slug,
-            category: a.category.id,
-            categoryLabel: a.category.label,
-            tags: a.tags,
-            status: a.status,
-            author: a.author.username,
-            excerpt: a.excerpt,
-            content: a.excerpt,
-            updatedAt: a.updatedAt,
-          })),
-        },
-        null,
-        2,
-      )
-      triggerDownload(new Blob([payload], { type: 'application/json;charset=utf-8' }), filename)
-      return { filename, recordCount: rows.length }
+    const jsonRows: unknown[] = []
+    const csvChunks: string[] = []
+    let afterId = 0
+    let recordCount = 0
+    while (true) {
+      const response = await fetch(`${API_BASE_URL}/api/data/articles/export?format=${format}&afterId=${afterId}`, {
+        headers: getAuthHeaders(),
+      })
+      if (!response.ok) throw await parseErrorResponse(response)
+      if (format === 'json') {
+        const rows = (await response.json()) as unknown[]
+        jsonRows.push(...rows)
+        recordCount += rows.length
+      } else {
+        const csv = await response.text()
+        recordCount += Math.max(0, parseCsvRows(csv).length - 1)
+        csvChunks.push(afterId === 0 ? csv : csv.slice(csv.indexOf('\n') + 1))
+      }
+      const nextId = Number(response.headers.get('X-Next-After-Id'))
+      if (!Number.isSafeInteger(nextId) || nextId <= afterId) break
+      afterId = nextId
     }
-
-    const header = 'title,category,tags,status,excerpt,content'
-    const csvLines = rows.map((a) =>
-      [
-        a.title,
-        a.category.id,
-        a.tags.join(';'),
-        a.status,
-        a.excerpt,
-        a.excerpt,
-      ]
-        .map(csvCell)
-        .join(','),
-    )
-    triggerDownload(
-      new Blob([[header, ...csvLines].join('\n') + '\n'], {
-        type: 'text/csv;charset=utf-8',
-      }),
-      filename,
-    )
-    return { filename, recordCount: rows.length }
+    const blob = format === 'json'
+      ? new Blob([JSON.stringify(jsonRows, null, 2)], { type: 'application/json' })
+      : new Blob(csvChunks, { type: 'text/csv;charset=utf-8' })
+    triggerDownload(blob, filename)
+    return { filename, recordCount }
   }
 
   const { categories, tags } = await fetchCategoriesAndTags()
@@ -228,16 +170,17 @@ export function downloadSampleImportTemplate(format: ExportFormat): void {
   )
 }
 
-function parseCsvLine(line: string): string[] {
-  const fields: string[] = []
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = []
+  let fields: string[] = []
   let current = ''
   let inQuotes = false
 
-  for (let i = 0; i < line.length; i += 1) {
-    const char = line[i]
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
     if (inQuotes) {
       if (char === '"') {
-        if (line[i + 1] === '"') {
+        if (text[i + 1] === '"') {
           current += '"'
           i += 1
         } else {
@@ -248,15 +191,21 @@ function parseCsvLine(line: string): string[] {
       }
     } else if (char === '"') {
       inQuotes = true
-    } else if (char === ',') {
+    } else if (char === ',' || char === '\n' || char === '\r') {
       fields.push(current)
       current = ''
+      if (char !== ',') {
+        if (fields.some((field) => field.trim())) rows.push(fields)
+        fields = []
+        if (char === '\r' && text[i + 1] === '\n') i += 1
+      }
     } else {
       current += char
     }
   }
-  fields.push(current)
-  return fields
+  if (inQuotes) throw new ApiError('CSV contains an unclosed quoted field.', 400)
+  if (fields.length || current.trim()) rows.push([...fields, current])
+  return rows
 }
 
 function normalizeStatusValue(raw: unknown): ArticleStatus | null {
@@ -275,12 +224,12 @@ function validateRecord(
 ): { row?: ParsedImportRow; error?: RejectedImportRow } {
   const title = typeof record.title === 'string' ? record.title.trim() : ''
   const category = typeof record.category === 'string' ? record.category.trim() : ''
-  const content = typeof record.content === 'string' ? record.content.trim() : ''
+  const content = typeof record.content === 'string' ? record.content : ''
   const excerpt = typeof record.excerpt === 'string' ? record.excerpt.trim() : undefined
 
   const issues: string[] = []
-  if (!title) {
-    issues.push('Missing required field "title"')
+  if (title.length < 3) {
+    issues.push('Field "title" requires at least 3 characters')
   } else if (title.length > 200) {
     issues.push('Field "title" exceeds 200 characters')
   }
@@ -291,8 +240,10 @@ function validateRecord(
     issues.push('Field "category" exceeds 100 characters')
   }
 
-  if (!content) {
+  if (!content.trim()) {
     issues.push('Missing required field "content"')
+  } else if (content.length > 1_000_000) {
+    issues.push('Field "content" exceeds 1,000,000 characters')
   }
 
   const status = normalizeStatusValue(record.status)
@@ -312,16 +263,24 @@ function validateRecord(
 
   let tags: string[] = []
   if (Array.isArray(record.tags)) {
+    if (record.tags.some((tag) => typeof tag !== 'string')) {
+      return { error: { line, reason: 'Tags must be strings.', rawPreview: rawPreview.slice(0, 120) } }
+    }
     tags = record.tags
-      .map((t) => String(t).trim().toLowerCase())
+      .map((tag: string) => tag.trim())
       .filter(Boolean)
   } else if (typeof record.tags === 'string' && record.tags.trim()) {
     tags = record.tags
       .split(/[;|]/)
-      .map((t) => t.trim().toLowerCase())
+      .map((t) => t.trim())
       .filter(Boolean)
+  } else if (record.tags != null && record.tags !== '') {
+    return { error: { line, reason: 'Tags must be an array or a delimited list.', rawPreview: rawPreview.slice(0, 120) } }
   }
 
+  if (tags.length > 20 || tags.some((tag) => tag.length > 50)) {
+    return { error: { line, reason: 'Use at most 20 tags of 50 characters or fewer.', rawPreview: rawPreview.slice(0, 120) } }
+  }
   return {
     row: {
       line,
@@ -342,7 +301,7 @@ export async function parseAndValidateImportFile(
     throw new ApiError('Selected file is empty (0 B).', 400)
   }
   if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) {
-    throw new ApiError('Import file exceeds the 10 MB size limit.', 400)
+    throw new ApiError('Import file exceeds the 5 MiB size limit.', 400)
   }
 
   const lowerName = file.name.toLowerCase()
@@ -383,6 +342,7 @@ export async function parseAndValidateImportFile(
       )
     }
 
+    if (!items.length || items.length > MAX_IMPORT_ROWS) throw new ApiError('Import requires between 1 and 250 articles.', 400)
     items.forEach((entry, index) => {
       const line = index + 1
       if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
@@ -412,17 +372,14 @@ export async function parseAndValidateImportFile(
   }
 
   // CSV parsing
-  const rawLines = text
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .filter((line) => line.trim().length > 0)
+  const rawLines = parseCsvRows(text)
 
   if (rawLines.length < 2) {
     throw new ApiError('CSV file must include a header row and at least one data row.', 400)
   }
 
-  const headers = parseCsvLine(rawLines[0]).map((h) => h.trim().toLowerCase())
+  if (rawLines.length - 1 > MAX_IMPORT_ROWS) throw new ApiError('Import requires at most 250 articles.', 400)
+  const headers = rawLines[0].map((h) => h.trim().toLowerCase())
   if (!headers.includes('title') || !headers.includes('category') || !headers.includes('content')) {
     throw new ApiError(
       'CSV header must include required columns: "title", "category", and "content".',
@@ -432,13 +389,26 @@ export async function parseAndValidateImportFile(
 
   for (let i = 1; i < rawLines.length; i += 1) {
     const lineNumber = i + 1
-    const values = parseCsvLine(rawLines[i])
+    const values = rawLines[i]
+    if (values.length !== headers.length) {
+      rejectedRows.push({ line: lineNumber, reason: 'CSV fields do not match the header.', rawPreview: values.join(',').slice(0, 120) })
+      continue
+    }
     const record: Record<string, unknown> = {}
     headers.forEach((header, colIndex) => {
-      record[header] = values[colIndex] ?? ''
+      const value = values[colIndex]
+      record[header] = /^'(?:['\t\r\n]|\s*[=+\-@])/.test(value) ? value.slice(1) : value
     })
+    if (typeof record.tags === 'string' && record.tags.startsWith('[')) {
+      try {
+        record.tags = JSON.parse(record.tags)
+      } catch {
+        rejectedRows.push({ line: lineNumber, reason: 'The tags column contains an invalid JSON array.', rawPreview: values.join(',').slice(0, 120) })
+        continue
+      }
+    }
 
-    const checked = validateRecord(record, lineNumber, rawLines[i])
+    const checked = validateRecord(record, lineNumber, values.join(','))
     if (checked.row) validRows.push(checked.row)
     if (checked.error) rejectedRows.push(checked.error)
   }
@@ -452,73 +422,19 @@ export async function parseAndValidateImportFile(
   }
 }
 
-export async function submitBulkImport(
-  rows: ParsedImportRow[],
-  format: ExportFormat,
-  author?: { id: number; username: string; avatarUrl?: string | null },
-): Promise<ImportResultDto> {
-  if (rows.length === 0) {
-    throw new ApiError('No valid rows available to import.', 400)
-  }
-
-  const importLocally = async (): Promise<ImportResultDto> => {
-    let importedCount = 0
-    for (const row of rows) {
-      await createArticle(
-        {
-          title: row.title,
-          category: row.category,
-          content: row.content,
-          excerpt: row.excerpt,
-          tags: row.tags,
-          status: row.status,
-          authorId: author?.id ?? 1,
-        },
-        author,
-      )
-      importedCount += 1
-    }
-    return {
-      importedCount,
-      skippedCount: 0,
-      importedAtUtc: new Date().toISOString(),
-    }
-  }
-
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}/api/import`, {
-      method: 'POST',
-      headers: getAuthHeaders(true),
-      body: JSON.stringify({ format, articles: rows }),
-    })
-  } catch {
-    if (import.meta.env.DEV) {
-      return importLocally()
-    }
-    throw new ApiError('Unable to reach the import API.', 0)
-  }
-
-  const contentType = response.headers.get('content-type') ?? ''
-
-  if (!response.ok) {
-    if (
-      import.meta.env.DEV &&
-      (response.status === 404 ||
-        response.status === 405 ||
-        (response.status >= 500 && !contentType.includes('application/json')))
-    ) {
-      return importLocally()
-    }
-    throw new ApiError(`Bulk import failed (HTTP ${response.status}).`, response.status)
-  }
-
-  if (!contentType.includes('application/json')) {
-    if (import.meta.env.DEV) {
-      return importLocally()
-    }
-    throw new ApiError('Unexpected response format from import API.', response.status)
-  }
-
+export async function submitBulkImport(rows: ParsedImportRow[]): Promise<ImportResultDto> {
+  if (!rows.length || rows.length > MAX_IMPORT_ROWS) throw new ApiError('Import requires between 1 and 250 articles.', 400)
+  const statuses: Record<ArticleStatus, number> = { Draft: 0, Published: 1, Archived: 2 }
+  const data = rows.map(({ title, category, content, tags, status }) => ({
+    title, category, content, tags, status: statuses[status],
+  }))
+  const file = new Blob([JSON.stringify(data)], { type: 'application/json' })
+  if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) throw new ApiError('Import exceeds 5 MiB after parsing.', 400)
+  const form = new FormData()
+  form.append('file', file, 'articles.json')
+  const response = await fetch(`${API_BASE_URL}/api/data/articles/import`, {
+    method: 'POST', headers: getAuthHeaders(), body: form,
+  })
+  if (!response.ok) throw await parseErrorResponse(response)
   return (await response.json()) as ImportResultDto
 }
