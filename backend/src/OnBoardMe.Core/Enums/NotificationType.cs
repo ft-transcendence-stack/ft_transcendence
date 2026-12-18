@@ -19,5 +19,10 @@ public enum NotificationType
     CategoryUpdated = 11,
     CategoryDeleted = 12,
     ProfileUpdated = 13,
-    RoleChanged = 14
+    RoleChanged = 14,
+    FriendRequestChanged = 15,
+    FriendshipRemoved = 16,
+    ChatMessageReceived = 17,
+    AttachmentChanged = 18,
+    ApiKeyChanged = 19
 }

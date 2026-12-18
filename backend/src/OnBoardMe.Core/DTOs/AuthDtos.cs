@@ -6,6 +6,9 @@ namespace OnBoardMe.Core.DTOs;
 /// <summary>
 /// Data Transfer Object for user registration requests.
 /// </summary>
+/// <param name="Username" example="alex">Display name.</param>
+/// <param name="Email" example="alex@example.com">Account email address.</param>
+/// <param name="Password" example="ExamplePassphrase42!">Account password.</param>
 public record RegisterRequestDto(
     [Required, MinLength(3), MaxLength(50)]
     string Username,
@@ -13,18 +16,20 @@ public record RegisterRequestDto(
     [Required, EmailAddress, MaxLength(256)]
     string Email,
 
-    [Required, MinLength(6), MaxLength(100)]
+    [Required, MinLength(12), MaxLength(100)]
     string Password
 );
 
 /// <summary>
 /// Data Transfer Object for user login requests.
 /// </summary>
+/// <param name="Email" example="alex@example.com">Registered email address.</param>
+/// <param name="Password" example="ExamplePassphrase42!">Account password.</param>
 public record LoginRequestDto(
-    [Required, EmailAddress]
+    [Required, EmailAddress, MaxLength(256)]
     string Email,
 
-    [Required]
+    [Required, MaxLength(100)]
     string Password
 );
 

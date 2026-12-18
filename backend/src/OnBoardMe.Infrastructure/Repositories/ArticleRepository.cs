@@ -53,8 +53,8 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
         }
         else if (!string.IsNullOrWhiteSpace(category))
         {
-            var cat = category.ToLower();
-            query = query.Where(a => a.Category.ToLower() == cat);
+            var cat = category.Trim().ToLowerInvariant();
+            query = query.Where(a => (a.CategoryEntity != null ? a.CategoryEntity.Name : a.Category).ToLower() == cat);
         }
 
         return await query
@@ -103,10 +103,10 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
-            var term = searchTerm.Trim().ToLower();
+            var term = searchTerm.Trim().ToLowerInvariant();
             query = query.Where(a => a.Title.ToLower().Contains(term) ||
                                      a.Content.ToLower().Contains(term) ||
-                                     a.Category.ToLower().Contains(term));
+                                     (a.CategoryEntity != null ? a.CategoryEntity.Name : a.Category).ToLower().Contains(term));
         }
 
         if (categoryId.HasValue)
@@ -115,20 +115,20 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
         }
         else if (!string.IsNullOrWhiteSpace(category))
         {
-            var cat = category.Trim().ToLower();
-            query = query.Where(a => a.Category.ToLower() == cat);
+            var cat = category.Trim().ToLowerInvariant();
+            query = query.Where(a => (a.CategoryEntity != null ? a.CategoryEntity.Name : a.Category).ToLower() == cat);
         }
 
         if (!string.IsNullOrWhiteSpace(tag))
         {
-            var t = tag.Trim().ToLower();
+            var t = tag.Trim().ToLowerInvariant();
             query = query.Where(a => a.ArticleTags.Any(at => at.Tag != null && (at.Tag.Name.ToLower() == t || at.Tag.Slug.ToLower() == t)));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
 
         // Sorting
-        query = (sortBy?.Trim().ToLower()) switch
+        var orderedQuery = sortBy?.Trim().ToLowerInvariant() switch
         {
             "oldest" => query.OrderBy(a => a.CreatedAtUtc),
             "views" => query.OrderByDescending(a => a.ViewCount).ThenByDescending(a => a.CreatedAtUtc),
@@ -140,9 +140,17 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
         var safePage = page > 0 ? page : 1;
         var safePageSize = pageSize > 0 ? (pageSize > 50 ? 50 : pageSize) : 10;
 
-        var items = await query
-            .Skip((safePage - 1) * safePageSize)
+        var offset = ((long)safePage - 1) * safePageSize;
+        if (offset >= totalCount)
+        {
+            return ([], totalCount);
+        }
+
+        var items = await orderedQuery
+            .ThenBy(a => a.Id)
+            .Skip((int)offset)
             .Take(safePageSize)
+            .AsSplitQuery()
             .Include(a => a.Author)
             .Include(a => a.CategoryEntity)
             .Include(a => a.ArticleTags)
@@ -155,11 +163,8 @@ public class ArticleRepository : Repository<Article>, IArticleRepository
 
     public async Task IncrementViewCountAsync(int articleId, CancellationToken cancellationToken = default)
     {
-        var article = await _dbSet.FindAsync([articleId], cancellationToken);
-        if (article != null)
-        {
-            article.ViewCount++;
-            await _context.SaveChangesAsync(cancellationToken);
-        }
+        await _dbSet.Where(article => article.Id == articleId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(article => article.ViewCount, article => article.ViewCount + 1),
+                cancellationToken);
     }
 }

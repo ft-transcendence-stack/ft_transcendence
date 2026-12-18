@@ -34,11 +34,16 @@ public class NotificationRepository : Repository<Notification>, INotificationRep
 
         var safePage = page > 0 ? page : 1;
         var safePageSize = pageSize > 0 ? (pageSize > 50 ? 50 : pageSize) : 20;
+        var offset = ((long)safePage - 1) * safePageSize;
+        if (offset >= totalCount)
+        {
+            return ([], totalCount);
+        }
 
         var items = await query
             .OrderByDescending(n => n.CreatedAtUtc)
             .ThenByDescending(n => n.Id)
-            .Skip((safePage - 1) * safePageSize)
+            .Skip((int)offset)
             .Take(safePageSize)
             .ToListAsync(cancellationToken);
 
@@ -54,25 +59,11 @@ public class NotificationRepository : Repository<Notification>, INotificationRep
 
     public async Task<int> MarkAllAsReadAsync(int userId, CancellationToken cancellationToken = default)
     {
-        var unread = await _dbSet
-            .Where(n => n.UserId == userId && !n.IsRead)
-            .ToListAsync(cancellationToken);
-
-        if (unread.Count == 0)
-        {
-            return 0;
-        }
-
         var now = DateTime.UtcNow;
-        foreach (var notification in unread)
-        {
-            notification.IsRead = true;
-            notification.ReadAtUtc = now;
-            notification.UpdatedAtUtc = now;
-        }
-
-        await _context.SaveChangesAsync(cancellationToken);
-        return unread.Count;
+        return await _dbSet.Where(notification => notification.UserId == userId && !notification.IsRead)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(notification => notification.IsRead, true)
+                .SetProperty(notification => notification.ReadAtUtc, now)
+                .SetProperty(notification => notification.UpdatedAtUtc, now), cancellationToken);
     }
 }
 

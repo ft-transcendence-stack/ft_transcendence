@@ -1,8 +1,7 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.SignalR;
-using OnBoardMe.Api.Hubs;
+using OnBoardMe.Api.Extensions;
+using OnBoardMe.Api.Services;
 using OnBoardMe.Core.Common;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
@@ -18,16 +17,16 @@ namespace OnBoardMe.Api.Controllers;
 public class CommentsController : ControllerBase
 {
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IHubContext<NotificationHub> _hubContext;
+    private readonly ArticleCommentEvents _events;
     private readonly ILogger<CommentsController> _logger;
 
     public CommentsController(
         IUnitOfWork unitOfWork,
-        IHubContext<NotificationHub> hubContext,
+        ArticleCommentEvents events,
         ILogger<CommentsController> logger)
     {
         _unitOfWork = unitOfWork;
-        _hubContext = hubContext;
+        _events = events;
         _logger = logger;
     }
 
@@ -36,13 +35,19 @@ public class CommentsController : ControllerBase
     /// </summary>
     [HttpGet("api/articles/{articleId:int}/comments")]
     [ProducesResponseType(typeof(IEnumerable<CommentResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCommentsByArticle(int articleId, CancellationToken cancellationToken)
     {
         var article = await _unitOfWork.Articles.GetByIdAsync(articleId, cancellationToken);
         if (article is null)
         {
-            return NotFound(new { message = $"Article with ID {articleId} not found." });
+            return Problem($"Article with ID {articleId} not found.", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        if (!ArticleAccess.CanRead(article, User.GetUserId(), User.IsInRole(AppRoles.Admin)))
+        {
+            return Forbid();
         }
 
         var comments = await _unitOfWork.Comments.GetByArticleIdAsync(articleId, cancellationToken);
@@ -59,27 +64,33 @@ public class CommentsController : ControllerBase
     [ProducesResponseType(typeof(CommentResponseDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CreateComment(
         int articleId,
         [FromBody] CreateCommentDto dto,
         CancellationToken cancellationToken)
     {
-        var currentUserId = GetCurrentUserId();
+        var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         if (string.IsNullOrWhiteSpace(dto.Content))
         {
-            return BadRequest(new { message = "Comment content cannot be empty." });
+            return Problem("Comment content cannot be empty.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         var article = await _unitOfWork.Articles.GetByIdAsync(articleId, cancellationToken);
         if (article is null)
         {
-            return NotFound(new { message = $"Article with ID {articleId} not found." });
+            return Problem($"Article with ID {articleId} not found.", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        if (!ArticleAccess.CanRead(article, currentUserId, User.IsInRole(AppRoles.Admin)))
+        {
+            return Forbid();
         }
 
         var comment = new Comment
@@ -96,9 +107,7 @@ public class CommentsController : ControllerBase
         var created = await _unitOfWork.Comments.GetWithAuthorAsync(comment.Id, cancellationToken);
         var response = MapToResponseDto(created ?? comment);
 
-        // Real-time broadcast to all clients viewing this article's room
-        var roomName = $"article_{articleId}";
-        await _hubContext.Clients.Group(roomName).SendAsync("CommentAdded", response, cancellationToken);
+        await _events.SendAsync(articleId, "CommentAdded", response, cancellationToken);
         _logger.LogInformation("Comment {CommentId} added to article {ArticleId} by user {UserId}", comment.Id, articleId, currentUserId);
 
         return StatusCode(StatusCodes.Status201Created, response);
@@ -121,20 +130,18 @@ public class CommentsController : ControllerBase
         var comment = await _unitOfWork.Comments.GetWithAuthorAsync(id, cancellationToken);
         if (comment is null)
         {
-            return NotFound(new { message = $"Comment with ID {id} not found." });
+            return Problem($"Comment with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
-        var currentUserId = GetCurrentUserId();
-        var isAdmin = User.IsInRole(AppRoles.Admin);
-
-        if (!isAdmin && comment.AuthorId != currentUserId)
+        var currentUserId = User.GetUserId();
+        if (!await CanManageCommentAsync(comment, currentUserId, cancellationToken))
         {
             return Forbid();
         }
 
         if (string.IsNullOrWhiteSpace(dto.Content))
         {
-            return BadRequest(new { message = "Comment content cannot be empty." });
+            return Problem("Comment content cannot be empty.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         comment.Content = dto.Content.Trim();
@@ -145,9 +152,7 @@ public class CommentsController : ControllerBase
 
         var response = MapToResponseDto(comment);
 
-        // Broadcast comment update to the article room
-        var roomName = $"article_{comment.ArticleId}";
-        await _hubContext.Clients.Group(roomName).SendAsync("CommentUpdated", response, cancellationToken);
+        await _events.SendAsync(comment.ArticleId, "CommentUpdated", response, cancellationToken);
         _logger.LogInformation("Comment {CommentId} updated by user {UserId}", id, currentUserId);
 
         return Ok(response);
@@ -166,13 +171,11 @@ public class CommentsController : ControllerBase
         var comment = await _unitOfWork.Comments.GetByIdAsync(id, cancellationToken);
         if (comment is null)
         {
-            return NotFound(new { message = $"Comment with ID {id} not found." });
+            return Problem($"Comment with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
-        var currentUserId = GetCurrentUserId();
-        var isAdmin = User.IsInRole(AppRoles.Admin);
-
-        if (!isAdmin && comment.AuthorId != currentUserId)
+        var currentUserId = User.GetUserId();
+        if (!await CanManageCommentAsync(comment, currentUserId, cancellationToken))
         {
             return Forbid();
         }
@@ -181,18 +184,22 @@ public class CommentsController : ControllerBase
         _unitOfWork.Comments.Delete(comment);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        // Broadcast comment deletion to the article room
-        var roomName = $"article_{articleId}";
-        await _hubContext.Clients.Group(roomName).SendAsync("CommentDeleted", new { id, articleId }, cancellationToken);
+        await _events.SendAsync(articleId, "CommentDeleted", new { id, articleId }, cancellationToken);
         _logger.LogInformation("Comment {CommentId} deleted by user {UserId}", id, currentUserId);
 
         return NoContent();
     }
 
-    private int? GetCurrentUserId()
+    private async Task<bool> CanManageCommentAsync(Comment comment, int? userId, CancellationToken cancellationToken)
     {
-        var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        return int.TryParse(claim, out var id) ? id : null;
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!isAdmin && comment.AuthorId != userId)
+        {
+            return false;
+        }
+
+        var article = await _unitOfWork.Articles.GetByIdAsync(comment.ArticleId, cancellationToken);
+        return article is not null && ArticleAccess.CanRead(article, userId, isAdmin);
     }
 
     private static CommentResponseDto MapToResponseDto(Comment c)

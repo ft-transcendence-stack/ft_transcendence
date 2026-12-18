@@ -51,12 +51,14 @@ public class FriendshipRepository : Repository<Friendship>, IFriendshipRepositor
 
     public async Task<Friendship?> GetFriendshipBetweenAsync(int userAId, int userBId, CancellationToken cancellationToken = default)
     {
+        var firstUserId = Math.Min(userAId, userBId);
+        var secondUserId = Math.Max(userAId, userBId);
         return await _dbSet
             .Include(f => f.Requester)
             .Include(f => f.Addressee)
             .FirstOrDefaultAsync(f =>
-                (f.RequesterId == userAId && f.AddresseeId == userBId) ||
-                (f.RequesterId == userBId && f.AddresseeId == userAId),
+                EF.Property<int>(f, "FirstUserId") == firstUserId &&
+                EF.Property<int>(f, "SecondUserId") == secondUserId,
                 cancellationToken);
     }
 

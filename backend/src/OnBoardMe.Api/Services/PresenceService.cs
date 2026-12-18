@@ -29,28 +29,40 @@ public class PresenceService
         _logger = logger;
     }
 
-    public async Task HandleConnectedAsync(int userId, string connectionId)
+    public Task HandleConnectedAsync(int userId, string connectionId)
     {
-        var isFirstConnection = _presenceTracker.UserConnected(userId, connectionId);
-        if (!isFirstConnection)
+        return _presenceTracker.RunTransitionAsync(userId, async () =>
         {
-            return;
-        }
+            if (!_presenceTracker.UserConnected(userId, connectionId))
+            {
+                return;
+            }
 
-        await SetUserOnlineStateAsync(userId, isOnline: true);
-        await BroadcastPresenceToFriendsAsync(userId, isOnline: true);
+            try
+            {
+                await SetUserOnlineStateAsync(userId, isOnline: true);
+                await BroadcastPresenceToFriendsAsync(userId, isOnline: true);
+            }
+            catch
+            {
+                _presenceTracker.UserDisconnected(userId, connectionId);
+                throw;
+            }
+        });
     }
 
-    public async Task HandleDisconnectedAsync(int userId, string connectionId)
+    public Task HandleDisconnectedAsync(int userId, string connectionId)
     {
-        var isLastConnection = _presenceTracker.UserDisconnected(userId, connectionId);
-        if (!isLastConnection)
+        return _presenceTracker.RunTransitionAsync(userId, async () =>
         {
-            return;
-        }
+            if (!_presenceTracker.UserDisconnected(userId, connectionId))
+            {
+                return;
+            }
 
-        await SetUserOnlineStateAsync(userId, isOnline: false);
-        await BroadcastPresenceToFriendsAsync(userId, isOnline: false);
+            await SetUserOnlineStateAsync(userId, isOnline: false);
+            await BroadcastPresenceToFriendsAsync(userId, isOnline: false);
+        });
     }
 
     public async Task<IReadOnlyList<int>> GetOnlineFriendIdsAsync(int userId, CancellationToken cancellationToken = default)
@@ -77,7 +89,6 @@ public class PresenceService
         {
             user.IsOnline = isOnline;
             user.UpdatedAtUtc = DateTime.UtcNow;
-            _unitOfWork.Users.Update(user);
             await _unitOfWork.SaveChangesAsync();
             _logger.LogInformation("User {UserId} presence changed to {Status}", userId, isOnline ? "Online" : "Offline");
         }

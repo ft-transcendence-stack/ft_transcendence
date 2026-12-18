@@ -1,140 +1,61 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using OnBoardMe.Api.Hubs;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
-using OnBoardMe.Core.Enums;
-using OnBoardMe.Core.Interfaces;
+using OnBoardMe.Infrastructure.Data;
 
 namespace OnBoardMe.Api.Services;
 
-/// <summary>
-/// Persists in-app notifications in PostgreSQL and pushes them in real time via <see cref="NotificationHub"/>.
-/// </summary>
-public class NotificationService : INotificationService
+/// <summary>Delivers committed inbox rows to the recipient's active connections.</summary>
+public sealed class NotificationService(
+    IServiceScopeFactory scopeFactory,
+    IHubContext<NotificationHub> hub,
+    ILogger<NotificationService> logger) : BackgroundService
 {
-    private readonly IUnitOfWork _unitOfWork;
-    private readonly IHubContext<NotificationHub> _hubContext;
-    private readonly ILogger<NotificationService> _logger;
-
-    public NotificationService(
-        IUnitOfWork unitOfWork,
-        IHubContext<NotificationHub> hubContext,
-        ILogger<NotificationService> logger)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _unitOfWork = unitOfWork;
-        _hubContext = hubContext;
-        _logger = logger;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            try
+            {
+                await DeliverPendingAsync(stoppingToken);
+            }
+            catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(exception, "Pending notifications could not be delivered and will be retried.");
+            }
+        }
     }
 
-    public Task NotifyUserAsync(
-        int userId,
-        string title,
-        string message,
-        NotificationType type,
-        string? relatedEntityType = null,
-        int? relatedEntityId = null,
-        CancellationToken cancellationToken = default)
+    private async Task DeliverPendingAsync(CancellationToken cancellationToken)
     {
-        return NotifyUsersAsync(
-            [userId],
-            title,
-            message,
-            type,
-            relatedEntityType,
-            relatedEntityId,
-            cancellationToken);
-    }
-
-    public async Task NotifyUsersAsync(
-        IEnumerable<int> userIds,
-        string title,
-        string message,
-        NotificationType type,
-        string? relatedEntityType = null,
-        int? relatedEntityId = null,
-        CancellationToken cancellationToken = default)
-    {
-        var distinctUserIds = userIds.Distinct().ToList();
-        if (distinctUserIds.Count == 0)
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<OnBoardMeDbContext>();
+        var pending = await database.Notifications.AsNoTracking()
+            .Where(notification => notification.PendingDelivery)
+            .OrderBy(notification => notification.Id)
+            .Take(250)
+            .ToListAsync(cancellationToken);
+        if (pending.Count == 0)
         {
             return;
         }
 
-        var now = DateTime.UtcNow;
-        var notifications = distinctUserIds.Select(userId => new Notification
+        foreach (var notification in pending)
         {
-            UserId = userId,
-            Title = Truncate(title, 200),
-            Message = Truncate(message, 1000),
-            Type = type,
-            IsRead = false,
-            RelatedEntityType = relatedEntityType,
-            RelatedEntityId = relatedEntityId,
-            CreatedAtUtc = now
-        }).ToList();
-
-        foreach (var notification in notifications)
-        {
-            await _unitOfWork.Notifications.AddAsync(notification, cancellationToken);
+            await hub.Clients.Group($"user_{notification.UserId}")
+                .SendAsync("NotificationReceived", MapToDto(notification), cancellationToken);
         }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        var pushTasks = notifications.Select(n =>
-        {
-            var dto = MapToDto(n);
-            return _hubContext.Clients.Group($"user_{n.UserId}")
-                .SendAsync("NotificationReceived", dto, cancellationToken);
-        });
-
-        await Task.WhenAll(pushTasks);
-        _logger.LogInformation("Dispatched {Count} notifications of type {Type}", notifications.Count, type);
+        var delivered = pending.Select(notification => notification.Id).ToArray();
+        await database.Notifications.Where(notification => delivered.Contains(notification.Id))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(notification => notification.PendingDelivery, false), cancellationToken);
     }
 
-    public async Task NotifyAllUsersAsync(
-        string title,
-        string message,
-        NotificationType type,
-        string? relatedEntityType = null,
-        int? relatedEntityId = null,
-        CancellationToken cancellationToken = default)
-    {
-        var users = await _unitOfWork.Users.GetAllAsync(cancellationToken);
-        if (users.Count == 0)
-        {
-            return;
-        }
-
-        await NotifyUsersAsync(
-            users.Select(u => u.Id),
-            title,
-            message,
-            type,
-            relatedEntityType,
-            relatedEntityId,
-            cancellationToken);
-    }
-
-    public static NotificationDto MapToDto(Notification n)
-    {
-        return new NotificationDto(
-            n.Id,
-            n.UserId,
-            n.Title,
-            n.Message,
-            n.Type,
-            n.IsRead,
-            n.CreatedAtUtc,
-            n.ReadAtUtc,
-            n.RelatedEntityType,
-            n.RelatedEntityId
-        );
-    }
-
-    private static string Truncate(string value, int maxLength)
-    {
-        var trimmed = value.Trim();
-        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
-    }
+    public static NotificationDto MapToDto(Notification notification) =>
+        new(notification.Id, notification.UserId, notification.Title, notification.Message, notification.Type,
+            notification.IsRead, notification.CreatedAtUtc, notification.ReadAtUtc,
+            notification.RelatedEntityType, notification.RelatedEntityId);
 }
-

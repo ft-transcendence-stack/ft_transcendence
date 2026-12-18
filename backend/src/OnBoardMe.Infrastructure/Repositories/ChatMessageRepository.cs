@@ -32,12 +32,17 @@ public class ChatMessageRepository : Repository<ChatMessage>, IChatMessageReposi
 
         var safePage = page > 0 ? page : 1;
         var safePageSize = pageSize > 0 ? (pageSize > 100 ? 100 : pageSize) : 30;
+        var offset = ((long)safePage - 1) * safePageSize;
+        if (offset >= totalCount)
+        {
+            return ([], totalCount);
+        }
 
         // Fetch newest page first, then order chronologically for chat display
         var pageItems = await query
             .OrderByDescending(m => m.CreatedAtUtc)
             .ThenByDescending(m => m.Id)
-            .Skip((safePage - 1) * safePageSize)
+            .Skip((int)offset)
             .Take(safePageSize)
             .Include(m => m.Sender)
             .Include(m => m.Receiver)
@@ -99,25 +104,12 @@ public class ChatMessageRepository : Repository<ChatMessage>, IChatMessageReposi
         int partnerUserId,
         CancellationToken cancellationToken = default)
     {
-        var unreadMessages = await _dbSet
-            .Where(m => m.SenderId == partnerUserId && m.ReceiverId == currentUserId && !m.IsRead)
-            .ToListAsync(cancellationToken);
-
-        if (unreadMessages.Count == 0)
-        {
-            return 0;
-        }
-
         var now = DateTime.UtcNow;
-        foreach (var message in unreadMessages)
-        {
-            message.IsRead = true;
-            message.ReadAtUtc = now;
-            message.UpdatedAtUtc = now;
-        }
-
-        await _context.SaveChangesAsync(cancellationToken);
-        return unreadMessages.Count;
+        return await _dbSet.Where(message => message.SenderId == partnerUserId &&
+                message.ReceiverId == currentUserId && !message.IsRead)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(message => message.IsRead, true)
+                .SetProperty(message => message.ReadAtUtc, now)
+                .SetProperty(message => message.UpdatedAtUtc, now), cancellationToken);
     }
 
     public async Task<int> GetUnreadCountAsync(int userId, CancellationToken cancellationToken = default)

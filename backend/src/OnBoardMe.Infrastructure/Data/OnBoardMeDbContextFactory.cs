@@ -10,7 +10,9 @@ public class OnBoardMeDbContextFactory : IDesignTimeDbContextFactory<OnBoardMeDb
 {
     public OnBoardMeDbContext CreateDbContext(string[] args)
     {
-        var defaultConnection = "Host=localhost;Port=5432;Database=onboardme_db;Username=postgres;Password=SuperSecretPassword123!";
+        // A database is not required to model or script migrations. Online EF commands
+        // take their target from the environment or an explicit --connection argument.
+        const string defaultConnection = "Host=localhost;Port=5432;Database=onboardme_db;Username=postgres";
 
         var envConnection = Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection");
         var connectionString = !string.IsNullOrWhiteSpace(envConnection) ? envConnection : defaultConnection;

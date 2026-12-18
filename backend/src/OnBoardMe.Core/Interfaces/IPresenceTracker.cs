@@ -5,6 +5,9 @@ namespace OnBoardMe.Core.Interfaces;
 /// </summary>
 public interface IPresenceTracker
 {
+    /// <summary>Serializes state transitions and their side effects for one user.</summary>
+    Task RunTransitionAsync(int userId, Func<Task> transition);
+
     /// <summary>
     /// Registers a SignalR connection for a user. Returns true if this is the user's first active connection.
     /// </summary>

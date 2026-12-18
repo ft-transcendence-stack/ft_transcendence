@@ -29,7 +29,8 @@ public class ArticleConfiguration : IEntityTypeConfiguration<Article>
         builder.HasIndex(a => a.Category);
 
         builder.Property(a => a.Status)
-            .IsRequired();
+            .IsRequired()
+            .IsConcurrencyToken();
 
         builder.Property(a => a.ViewCount)
             .HasDefaultValue(0);

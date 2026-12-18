@@ -35,7 +35,7 @@ public class ChatController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var conversations = await _unitOfWork.ChatMessages.GetUserConversationsAsync(currentUserId.Value, cancellationToken);
@@ -58,13 +58,13 @@ public class ChatController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var partner = await _unitOfWork.Users.GetByIdAsync(partnerId, cancellationToken);
         if (partner is null)
         {
-            return NotFound(new { message = $"User with ID {partnerId} not found." });
+            return Problem($"User with ID {partnerId} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         var (items, totalCount) = await _unitOfWork.ChatMessages.GetConversationAsync(
@@ -85,27 +85,28 @@ public class ChatController : ControllerBase
     /// <summary>
     /// Sends and persists a direct chat message to another user, broadcasting it over SignalR.
     /// </summary>
-    [HttpPost("messages/{receiverId:int}")]
+    [HttpPost("messages/{partnerId:int}")]
     [ProducesResponseType(typeof(ChatMessageDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> SendMessage(
-        int receiverId,
+        int partnerId,
         [FromBody] SendMessageDto dto,
         CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        var result = await _chatDispatchService.SendMessageAsync(currentUserId.Value, receiverId, dto.Content, cancellationToken);
+        var result = await _chatDispatchService.SendMessageAsync(currentUserId.Value, partnerId, dto.Content, cancellationToken);
         if (!result.Succeeded || result.Message is null)
         {
-            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+            return Problem(result.ErrorMessage, statusCode: result.StatusCode);
         }
 
         return StatusCode(StatusCodes.Status201Created, result.Message);
@@ -115,7 +116,7 @@ public class ChatController : ControllerBase
     /// Marks all unread messages from a partner user as read and emits a real-time read receipt.
     /// </summary>
     [HttpPost("messages/{partnerId:int}/read")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(MarkedAsReadCountDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> MarkAsRead(int partnerId, CancellationToken cancellationToken)
@@ -123,35 +124,35 @@ public class ChatController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var partner = await _unitOfWork.Users.GetByIdAsync(partnerId, cancellationToken);
         if (partner is null)
         {
-            return NotFound(new { message = $"User with ID {partnerId} not found." });
+            return Problem($"User with ID {partnerId} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         var markedCount = await _chatDispatchService.MarkConversationAsReadAsync(currentUserId.Value, partnerId, cancellationToken);
-        return Ok(new { markedAsRead = markedCount });
+        return Ok(new MarkedAsReadCountDto(markedCount));
     }
 
     /// <summary>
     /// Returns the total count of unread direct chat messages for the authenticated user.
     /// </summary>
     [HttpGet("unread-count")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(UnreadChatCountDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> GetUnreadCount(CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var unreadCount = await _unitOfWork.ChatMessages.GetUnreadCountAsync(currentUserId.Value, cancellationToken);
-        return Ok(new { unreadCount });
+        return Ok(new UnreadChatCountDto(unreadCount));
     }
 }
 

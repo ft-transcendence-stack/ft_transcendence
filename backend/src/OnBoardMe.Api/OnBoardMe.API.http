@@ -4,7 +4,7 @@
 GET {{OnBoardMe.Api_HostAddress}}/api/health
 Accept: application/json
 
-### Register First User (Becomes Admin)
+### Register the account to promote using the operator command in the README
 # @name registerAdmin
 POST {{OnBoardMe.Api_HostAddress}}/api/auth/register
 Content-Type: application/json
@@ -195,7 +195,7 @@ Authorization: Bearer {{loginAdmin.response.body.token}}
 Content-Type: application/json
 
 {
-  "role": 0
+  "role": 1
 }
 
 ### ================= FRIENDS (BE-005) =================

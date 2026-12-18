@@ -41,7 +41,7 @@ public class NotificationsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var (items, totalCount) = await _unitOfWork.Notifications.GetUserNotificationsAsync(
@@ -70,7 +70,7 @@ public class NotificationsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var count = await _unitOfWork.Notifications.GetUnreadCountAsync(currentUserId.Value, cancellationToken);
@@ -90,13 +90,13 @@ public class NotificationsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var notification = await _unitOfWork.Notifications.GetByIdAsync(id, cancellationToken);
         if (notification is null)
         {
-            return NotFound(new { message = $"Notification with ID {id} not found." });
+            return Problem($"Notification with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         if (notification.UserId != currentUserId.Value)
@@ -109,7 +109,6 @@ public class NotificationsController : ControllerBase
             notification.IsRead = true;
             notification.ReadAtUtc = DateTime.UtcNow;
             notification.UpdatedAtUtc = DateTime.UtcNow;
-            _unitOfWork.Notifications.Update(notification);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             await _hubContext.Clients.Group($"user_{currentUserId.Value}")
@@ -123,14 +122,14 @@ public class NotificationsController : ControllerBase
     /// Marks all unread notifications for the authenticated user as read.
     /// </summary>
     [HttpPatch("read-all")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(MarkedAsReadCountDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> MarkAllAsRead(CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var count = await _unitOfWork.Notifications.MarkAllAsReadAsync(currentUserId.Value, cancellationToken);
@@ -140,7 +139,7 @@ public class NotificationsController : ControllerBase
                 .SendAsync("AllNotificationsRead", new { markedAsRead = count }, cancellationToken);
         }
 
-        return Ok(new { markedAsRead = count });
+        return Ok(new MarkedAsReadCountDto(count));
     }
 
     /// <summary>
@@ -156,13 +155,13 @@ public class NotificationsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var notification = await _unitOfWork.Notifications.GetByIdAsync(id, cancellationToken);
         if (notification is null)
         {
-            return NotFound(new { message = $"Notification with ID {id} not found." });
+            return Problem($"Notification with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         if (notification.UserId != currentUserId.Value)
@@ -172,6 +171,8 @@ public class NotificationsController : ControllerBase
 
         _unitOfWork.Notifications.Delete(notification);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await _hubContext.Clients.Group($"user_{currentUserId.Value}")
+            .SendAsync("NotificationDeleted", new { id }, cancellationToken);
 
         return NoContent();
     }

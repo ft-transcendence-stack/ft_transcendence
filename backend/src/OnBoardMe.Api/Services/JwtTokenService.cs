@@ -1,6 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Interfaces;
@@ -12,35 +11,31 @@ namespace OnBoardMe.Api.Services;
 /// </summary>
 public class JwtTokenService : IJwtTokenService
 {
-    private readonly IConfiguration _configuration;
+    private readonly JwtSigningSettings _settings;
 
-    public JwtTokenService(IConfiguration configuration)
+    public JwtTokenService(JwtSigningSettings settings)
     {
-        _configuration = configuration;
+        _settings = settings;
     }
 
     public string GenerateToken(User user)
     {
-        var secretKey = _configuration["JWT_SECRET_KEY"] 
-            ?? _configuration["JwtSettings:SecretKey"] 
-            ?? "ReplaceThisWithATwentyFourByteSecretString!";
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey));
-        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var credentials = new SigningCredentials(_settings.SigningKey, SecurityAlgorithms.HmacSha256);
 
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.Username),
             new(ClaimTypes.Email, user.Email),
-            new(ClaimTypes.Role, user.Role.ToString()),
-            new("role", user.Role.ToString()) // Convenient for frontend decoding
+            new(ClaimTypes.Role, user.Role.ToString())
         };
 
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),
-            Expires = DateTime.UtcNow.AddDays(7),
+            Issuer = _settings.Issuer,
+            Audience = _settings.Audience,
+            Expires = DateTime.UtcNow.AddHours(1),
             SigningCredentials = credentials
         };
 

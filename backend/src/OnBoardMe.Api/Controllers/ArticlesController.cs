@@ -1,13 +1,16 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using OnBoardMe.Api.Extensions;
 using OnBoardMe.Api.Hubs;
+using OnBoardMe.Api.Services;
 using OnBoardMe.Core.Common;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Enums;
 using OnBoardMe.Core.Interfaces;
+using OnBoardMe.Infrastructure.Data;
 
 namespace OnBoardMe.Api.Controllers;
 
@@ -22,15 +25,21 @@ public class ArticlesController : ControllerBase
     private readonly IUnitOfWork _unitOfWork;
     private readonly IHubContext<NotificationHub> _hubContext;
     private readonly ILogger<ArticlesController> _logger;
+    private readonly OnBoardMeDbContext _context;
+    private readonly ArticleTags _articleTags;
 
     public ArticlesController(
         IUnitOfWork unitOfWork,
         IHubContext<NotificationHub> hubContext,
-        ILogger<ArticlesController> logger)
+        ILogger<ArticlesController> logger,
+        OnBoardMeDbContext context,
+        ArticleTags articleTags)
     {
         _unitOfWork = unitOfWork;
         _hubContext = hubContext;
         _logger = logger;
+        _context = context;
+        _articleTags = articleTags;
     }
 
     /// <summary>
@@ -71,29 +80,22 @@ public class ArticlesController : ControllerBase
         var article = await _unitOfWork.Articles.GetWithDetailsAsync(id, cancellationToken);
         if (article is null)
         {
-            return NotFound(new { message = $"Article with ID {id} not found." });
+            return Problem($"Article with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
-        // If article is not published, only the author or an admin can access it
-        if (article.Status != ArticleStatus.Published)
+        if (!ArticleAccess.CanRead(article, User.GetUserId(), User.IsInRole(AppRoles.Admin)))
         {
-            var currentUserId = GetCurrentUserId();
-            var isAdmin = User.IsInRole(AppRoles.Admin);
-
-            if (!isAdmin && article.AuthorId != currentUserId)
-            {
-                return Forbid();
-            }
+            return Forbid();
         }
 
-        // Increment article view count asynchronously
         await _unitOfWork.Articles.IncrementViewCountAsync(id, cancellationToken);
+        article.ViewCount++;
 
         return Ok(MapToResponseDto(article));
     }
 
     /// <summary>
-    /// Creates a new knowledge article. Author is automatically determined from authenticated JWT credentials.
+    /// Creates an article. Members submit drafts; administrators may select the publication status.
     /// </summary>
     [Authorize]
     [HttpPost]
@@ -102,42 +104,43 @@ public class ArticlesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Create([FromBody] CreateArticleDto dto, CancellationToken cancellationToken)
     {
-        var currentUserId = GetCurrentUserId();
+        var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var isAdmin = User.IsInRole(AppRoles.Admin);
-        // Non-admins can publish or save as draft; status is respected
-        var articleStatus = isAdmin ? dto.Status : ArticleStatus.Published;
+        var articleStatus = isAdmin ? dto.Status : ArticleStatus.Draft;
+        var category = await ResolveCategoryAsync(dto.CategoryId, dto.Category, cancellationToken);
+        var tags = ArticleTags.Normalize(dto.Tags);
+        if (!TryValidateArticle(dto.Title, dto.Content, category, tags, dto.Status))
+        {
+            return ValidationProblem(ModelState);
+        }
 
         var article = new Article
         {
             Title = dto.Title.Trim(),
             Content = dto.Content,
-            Category = dto.Category.Trim(),
+            Category = category!,
             CategoryId = dto.CategoryId,
             AuthorId = currentUserId.Value,
             Status = articleStatus,
             CreatedAtUtc = DateTime.UtcNow
         };
 
-        // Attach tags if provided
-        if (dto.Tags is { Count: > 0 })
-        {
-            await AttachTagsToArticleAsync(article, dto.Tags, cancellationToken);
-        }
-
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await _articleTags.SetAsync(article, tags!, cancellationToken);
         await _unitOfWork.Articles.AddAsync(article, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         // Fetch refreshed article with author details
         var created = await _unitOfWork.Articles.GetWithDetailsAsync(article.Id, cancellationToken);
         var response = MapToResponseDto(created ?? article);
 
-        // Real-time broadcast to connected clients
-        await _hubContext.Clients.All.SendAsync("ArticleCreated", response, cancellationToken);
+        await BroadcastPublicationAsync("ArticleCreated", response, wasPublished: false, cancellationToken);
         _logger.LogInformation("New article created with ID: {ArticleId} by user {UserId}", article.Id, currentUserId);
 
         return CreatedAtAction(nameof(GetById), new { id = article.Id }, response);
@@ -152,56 +155,52 @@ public class ArticlesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateArticleDto dto, CancellationToken cancellationToken)
     {
         var article = await _unitOfWork.Articles.GetWithDetailsAsync(id, cancellationToken);
         if (article is null)
         {
-            return NotFound(new { message = $"Article with ID {id} not found." });
+            return Problem($"Article with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
-        var currentUserId = GetCurrentUserId();
+        var currentUserId = User.GetUserId();
         var isAdmin = User.IsInRole(AppRoles.Admin);
 
-        // RBAC check: only admins can edit published docs; authors can only edit their own drafts
-        if (!isAdmin)
+        if (!ArticleAccess.CanEdit(article, currentUserId, isAdmin))
         {
-            if (article.AuthorId != currentUserId)
-            {
-                return Forbid();
-            }
-
-            if (article.Status == ArticleStatus.Published)
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, 
-                    new { message = "Published articles can only be edited by an Administrator." });
-            }
+            return Forbid();
         }
 
+        var category = await ResolveCategoryAsync(dto.CategoryId, dto.Category, cancellationToken);
+        var tags = ArticleTags.Normalize(dto.Tags);
+        if (!TryValidateArticle(dto.Title, dto.Content, category, tags, dto.Status ?? article.Status))
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var wasPublished = article.Status == ArticleStatus.Published;
         article.Title = dto.Title.Trim();
         article.Content = dto.Content;
-        article.Category = dto.Category.Trim();
+        article.Category = category!;
         article.CategoryId = dto.CategoryId;
-        if (isAdmin)
+        if (isAdmin && dto.Status is ArticleStatus status)
         {
-            article.Status = dto.Status;
+            article.Status = status;
         }
         article.UpdatedAtUtc = DateTime.UtcNow;
 
-        // Update tags
-        article.ArticleTags.Clear();
-        if (dto.Tags is { Count: > 0 })
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await _articleTags.SetAsync(article, tags!, cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
         {
-            await AttachTagsToArticleAsync(article, dto.Tags, cancellationToken);
+            return ArticleConflict();
         }
-
-        _unitOfWork.Articles.Update(article);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         var response = MapToResponseDto(article);
 
-        // Real-time broadcast
-        await _hubContext.Clients.All.SendAsync("ArticleUpdated", response, cancellationToken);
+        await BroadcastPublicationAsync("ArticleUpdated", response, wasPublished, cancellationToken);
         _logger.LogInformation("Article {ArticleId} updated by user {UserId}", article.Id, currentUserId);
 
         return Ok(response);
@@ -215,19 +214,25 @@ public class ArticlesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
         var article = await _unitOfWork.Articles.GetByIdAsync(id, cancellationToken);
         if (article is null)
         {
-            return NotFound(new { message = $"Article with ID {id} not found." });
+            return Problem($"Article with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         _unitOfWork.Articles.Delete(article);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return ArticleConflict();
+        }
 
-        // Real-time broadcast of deletion
-        await _hubContext.Clients.All.SendAsync("ArticleDeleted", new { id }, cancellationToken);
+        if (article.Status == ArticleStatus.Published)
+        {
+            await _hubContext.Clients.All.SendAsync("ArticleDeleted", new { id }, cancellationToken);
+        }
         _logger.LogInformation("Article {ArticleId} deleted by Admin", id);
 
         return NoContent();
@@ -239,94 +244,139 @@ public class ArticlesController : ControllerBase
     [Authorize(Roles = AppRoles.Admin)]
     [HttpPatch("{id:int}/status")]
     [ProducesResponseType(typeof(ArticleResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ChangeStatus(int id, [FromBody] UpdateArticleStatusDto dto, CancellationToken cancellationToken)
     {
         var article = await _unitOfWork.Articles.GetWithDetailsAsync(id, cancellationToken);
         if (article is null)
         {
-            return NotFound(new { message = $"Article with ID {id} not found." });
+            return Problem($"Article with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
+        if (!Enum.IsDefined(dto.Status))
+        {
+            return Problem("Invalid article status.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var wasPublished = article.Status == ArticleStatus.Published;
         article.Status = dto.Status;
         article.UpdatedAtUtc = DateTime.UtcNow;
 
-        _unitOfWork.Articles.Update(article);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return ArticleConflict();
+        }
 
         var response = MapToResponseDto(article);
-        await _hubContext.Clients.All.SendAsync("ArticleStatusChanged", response, cancellationToken);
+        await BroadcastPublicationAsync("ArticleStatusChanged", response, wasPublished, cancellationToken);
         _logger.LogInformation("Article {ArticleId} status changed to {Status}", id, dto.Status);
 
         return Ok(response);
     }
 
     /// <summary>
-    /// Searches published articles by keywords with category/tag filters, sorting, and pagination.
+    /// Searches articles by keywords with category/tag filters, sorting, and pagination.
     /// </summary>
+    /// <remarks>
+    /// Non-admins see published articles only. Sort by newest (default), oldest, views, or title.
+    /// Category ID takes precedence over category name when both are provided.
+    /// Page numbers start at 1; page sizes default to 10 and are capped at 50.
+    /// </remarks>
     [HttpGet("search")]
     [ProducesResponseType(typeof(PagedResponseDto<ArticleResponseDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Search([FromQuery] ArticleSearchQueryDto query, CancellationToken cancellationToken)
+    public async Task<IActionResult> Search([FromQuery] ArticleSearchQueryDto filters, CancellationToken cancellationToken)
     {
         var isAdmin = User.IsInRole(AppRoles.Admin);
         var effectiveStatus = isAdmin ? null : (ArticleStatus?)ArticleStatus.Published;
 
         var (items, totalCount) = await _unitOfWork.Articles.SearchAdvancedAsync(
-            query.Query,
-            query.Category,
-            query.CategoryId,
-            query.Tag,
-            query.SortBy,
-            query.Page,
-            query.PageSize,
+            filters.Query,
+            filters.Category,
+            filters.CategoryId,
+            filters.Tag,
+            filters.SortBy,
+            filters.Page,
+            filters.PageSize,
             effectiveStatus,
             cancellationToken
         );
 
         var mapped = items.Select(MapToResponseDto).ToList();
-        var safePage = query.Page > 0 ? query.Page : 1;
-        var safePageSize = query.PageSize > 0 ? (query.PageSize > 50 ? 50 : query.PageSize) : 10;
+        var safePage = filters.Page > 0 ? filters.Page : 1;
+        var safePageSize = filters.PageSize > 0 ? Math.Min(filters.PageSize, 50) : 10;
 
         var response = PagedResponseDto<ArticleResponseDto>.Create(mapped, totalCount, safePage, safePageSize);
         return Ok(response);
     }
 
-    private int? GetCurrentUserId()
+    private async Task<string?> ResolveCategoryAsync(int? categoryId, string? category, CancellationToken cancellationToken)
     {
-        var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        return int.TryParse(claim, out var id) ? id : null;
+        if (categoryId is int id)
+        {
+            var categoryEntity = await _unitOfWork.Categories.GetByIdAsync(id, cancellationToken);
+            return categoryEntity?.Name;
+        }
+
+        return category?.Trim();
     }
 
-    private async Task AttachTagsToArticleAsync(Article article, IEnumerable<string> tagNames, CancellationToken cancellationToken)
+    private async Task<bool> TrySaveAsync(CancellationToken cancellationToken)
     {
-        foreach (var rawName in tagNames)
+        try
         {
-            var cleanName = rawName.Trim();
-            if (string.IsNullOrWhiteSpace(cleanName)) continue;
-
-            var slug = cleanName.ToLower().Replace(" ", "-");
-            var existingTags = await _unitOfWork.Tags.FindAsync(t => t.Slug == slug, cancellationToken);
-            var tag = existingTags.FirstOrDefault();
-
-            if (tag is null)
-            {
-                tag = new Tag
-                {
-                    Name = cleanName,
-                    Slug = slug,
-                    CreatedAtUtc = DateTime.UtcNow
-                };
-                await _unitOfWork.Tags.AddAsync(tag, cancellationToken);
-            }
-
-            article.ArticleTags.Add(new ArticleTag
-            {
-                Article = article,
-                Tag = tag,
-                CreatedAtUtc = DateTime.UtcNow
-            });
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            return true;
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+    }
+
+    private ObjectResult ArticleConflict() =>
+        Problem("The article changed. Reload it and try again.", statusCode: StatusCodes.Status409Conflict);
+
+    private bool TryValidateArticle(
+        string title, string content, string? category, Dictionary<string, string>? tags, ArticleStatus status)
+    {
+        if (title.Trim().Length < 3 || title.Contains('\0'))
+        {
+            ModelState.AddModelError("title", "Title must contain at least 3 characters after trimming.");
+        }
+        if (string.IsNullOrWhiteSpace(content) || content.Contains('\0'))
+        {
+            ModelState.AddModelError("content", "Article content is required.");
+        }
+        if (string.IsNullOrWhiteSpace(category) || category.Contains('\0'))
+        {
+            ModelState.AddModelError("category", "Provide a category name or an existing category ID.");
+        }
+        if (tags is null)
+        {
+            ModelState.AddModelError("tags", "Provide at most 20 tags, each containing 1 to 50 characters.");
+        }
+        if (!Enum.IsDefined(status))
+        {
+            ModelState.AddModelError("status", "Invalid article status.");
+        }
+
+        return ModelState.IsValid;
+    }
+
+    private Task BroadcastPublicationAsync(
+        string eventName, ArticleResponseDto article, bool wasPublished, CancellationToken cancellationToken)
+    {
+        if (article.Status == ArticleStatus.Published)
+        {
+            return _hubContext.Clients.All.SendAsync(eventName, article, cancellationToken);
+        }
+
+        return wasPublished
+            ? _hubContext.Clients.All.SendAsync("ArticleDeleted", new { id = article.Id }, cancellationToken)
+            : Task.CompletedTask;
     }
 
     private static ArticleResponseDto MapToResponseDto(Article a)
@@ -340,7 +390,7 @@ public class ArticlesController : ControllerBase
             a.Id,
             a.Title,
             a.Content,
-            a.Category,
+            a.CategoryEntity?.Name ?? a.Category,
             a.CategoryId,
             a.Status,
             a.ViewCount,

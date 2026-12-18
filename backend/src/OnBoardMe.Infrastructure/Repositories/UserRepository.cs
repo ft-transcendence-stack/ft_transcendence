@@ -70,11 +70,17 @@ public class UserRepository : Repository<User>, IUserRepository
 
         var safePage = page > 0 ? page : 1;
         var safePageSize = pageSize > 0 ? (pageSize > 50 ? 50 : pageSize) : 10;
+        var offset = ((long)safePage - 1) * safePageSize;
+        if (offset >= totalCount)
+        {
+            return ([], totalCount);
+        }
 
         var items = await usersQuery
             .OrderByDescending(u => u.IsOnline)
             .ThenBy(u => u.Username)
-            .Skip((safePage - 1) * safePageSize)
+            .ThenBy(u => u.Id)
+            .Skip((int)offset)
             .Take(safePageSize)
             .ToListAsync(cancellationToken);
 

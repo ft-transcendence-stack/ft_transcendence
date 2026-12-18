@@ -13,6 +13,9 @@ public class NotificationConfiguration : IEntityTypeConfiguration<Notification>
     {
         builder.ToTable("notifications");
 
+        builder.HasIndex(notification => notification.Id, "IX_notifications_PendingDelivery")
+            .HasFilter(""" "PendingDelivery" """);
+
         builder.HasKey(n => n.Id);
 
         builder.Property(n => n.Title)

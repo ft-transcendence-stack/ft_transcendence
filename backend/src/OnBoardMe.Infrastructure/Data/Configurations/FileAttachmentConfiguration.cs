@@ -37,6 +37,10 @@ public class FileAttachmentConfiguration : IEntityTypeConfiguration<FileAttachme
         builder.Property(f => f.Type)
             .IsRequired();
 
+        builder.HasIndex(f => new { f.UploaderId, f.Type })
+            .HasFilter(""" "Type" = 0 AND "Content" IS NOT NULL """)
+            .IsUnique();
+
         builder.HasOne(f => f.Uploader)
             .WithMany(u => u.UploadedFiles)
             .HasForeignKey(f => f.UploaderId)
@@ -45,7 +49,7 @@ public class FileAttachmentConfiguration : IEntityTypeConfiguration<FileAttachme
         builder.HasOne(f => f.Article)
             .WithMany(a => a.Attachments)
             .HasForeignKey(f => f.ArticleId)
-            .OnDelete(DeleteBehavior.SetNull);
+            .OnDelete(DeleteBehavior.Cascade);
 
         builder.Property(f => f.CreatedAtUtc)
             .IsRequired();

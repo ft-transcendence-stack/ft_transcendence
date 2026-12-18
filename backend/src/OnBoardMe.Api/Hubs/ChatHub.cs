@@ -94,7 +94,8 @@ public class ChatHub : Hub
     public async Task SendTypingIndicator(int receiverId, bool isTyping)
     {
         var currentUserId = Context.User?.GetUserId();
-        if (!currentUserId.HasValue || currentUserId.Value == receiverId)
+        if (!currentUserId.HasValue || currentUserId.Value == receiverId ||
+            !await _chatDispatchService.CanSendTypingIndicatorAsync(currentUserId.Value, receiverId, Context.ConnectionAborted))
         {
             return;
         }

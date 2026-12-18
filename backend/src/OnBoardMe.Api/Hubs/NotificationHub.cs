@@ -1,7 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using OnBoardMe.Api.Extensions;
 using OnBoardMe.Api.Services;
+using OnBoardMe.Core.Enums;
+using OnBoardMe.Infrastructure.Data;
 
 namespace OnBoardMe.Api.Hubs;
 
@@ -12,11 +15,13 @@ public class NotificationHub : Hub
 {
     private readonly PresenceService _presenceService;
     private readonly ILogger<NotificationHub> _logger;
+    private readonly OnBoardMeDbContext _database;
 
-    public NotificationHub(PresenceService presenceService, ILogger<NotificationHub> logger)
+    public NotificationHub(PresenceService presenceService, ILogger<NotificationHub> logger, OnBoardMeDbContext database)
     {
         _presenceService = presenceService;
         _logger = logger;
+        _database = database;
     }
 
     public override async Task OnConnectedAsync()
@@ -57,12 +62,27 @@ public class NotificationHub : Hub
     /// </summary>
     public async Task JoinArticleRoom(string articleId)
     {
-        if (string.IsNullOrWhiteSpace(articleId))
+        if (!int.TryParse(articleId, out var id) || id <= 0)
         {
-            return;
+            throw new HubException("Invalid article ID.");
         }
 
-        await Groups.AddToGroupAsync(Context.ConnectionId, $"article_{articleId.Trim()}");
+        var userId = Context.User?.GetUserId();
+        var cancellationToken = Context.ConnectionAborted;
+        var article = await _database.Articles.AsNoTracking()
+            .SingleOrDefaultAsync(article => article.Id == id, cancellationToken);
+        var isAdmin = userId.HasValue && await _database.Users
+            .AnyAsync(user => user.Id == userId && user.Role == UserRole.Admin, cancellationToken);
+        if (article is null || !ArticleAccess.CanRead(article, userId, isAdmin))
+        {
+            throw new HubException("Article is not available.");
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, ArticleCommentEvents.ArticleRoom(id), cancellationToken);
+        if (userId is int viewerId)
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, ArticleCommentEvents.ViewerRoom(id, viewerId), cancellationToken);
+        }
     }
 
     /// <summary>
@@ -70,12 +90,16 @@ public class NotificationHub : Hub
     /// </summary>
     public async Task LeaveArticleRoom(string articleId)
     {
-        if (string.IsNullOrWhiteSpace(articleId))
+        if (!int.TryParse(articleId, out var id) || id <= 0)
         {
             return;
         }
 
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"article_{articleId.Trim()}");
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, ArticleCommentEvents.ArticleRoom(id));
+        if (Context.User?.GetUserId() is int userId)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, ArticleCommentEvents.ViewerRoom(id, userId));
+        }
     }
 
     /// <summary>

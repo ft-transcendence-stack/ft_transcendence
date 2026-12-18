@@ -1,10 +1,13 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OnBoardMe.Api.Extensions;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Enums;
 using OnBoardMe.Core.Interfaces;
+using OnBoardMe.Infrastructure.Data.Configurations;
 
 namespace OnBoardMe.Api.Controllers;
 
@@ -36,7 +39,7 @@ public class FriendsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var friendships = await _unitOfWork.Friendships.GetFriendsAsync(currentUserId.Value, cancellationToken);
@@ -59,7 +62,7 @@ public class FriendsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var incoming = await _unitOfWork.Friendships.GetIncomingRequestsAsync(currentUserId.Value, cancellationToken);
@@ -88,18 +91,18 @@ public class FriendsController : ControllerBase
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         if (currentUserId.Value == targetUserId)
         {
-            return BadRequest(new { message = "You cannot send a friend request to yourself." });
+            return Problem("You cannot send a friend request to yourself.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         var targetUser = await _unitOfWork.Users.GetByIdAsync(targetUserId, cancellationToken);
         if (targetUser is null)
         {
-            return NotFound(new { message = $"User with ID {targetUserId} not found." });
+            return Problem($"User with ID {targetUserId} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         var existing = await _unitOfWork.Friendships.GetFriendshipBetweenAsync(currentUserId.Value, targetUserId, cancellationToken);
@@ -108,16 +111,16 @@ public class FriendsController : ControllerBase
             switch (existing.Status)
             {
                 case FriendshipStatus.Accepted:
-                    return Conflict(new { message = "You are already friends with this user." });
+                    return Problem("You are already friends with this user.", statusCode: StatusCodes.Status409Conflict);
 
                 case FriendshipStatus.Blocked:
-                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "Cannot send a friend request to this user." });
+                    return Problem("Cannot send a friend request to this user.", statusCode: StatusCodes.Status403Forbidden);
 
                 case FriendshipStatus.Pending:
                     var pendingMessage = existing.RequesterId == currentUserId.Value
                         ? "A friend request to this user is already pending."
                         : "This user has already sent you a friend request. Accept it instead.";
-                    return Conflict(new { message = pendingMessage });
+                    return Problem(pendingMessage, statusCode: StatusCodes.Status409Conflict);
 
                 case FriendshipStatus.Declined:
                     existing.RequesterId = currentUserId.Value;
@@ -125,8 +128,10 @@ public class FriendsController : ControllerBase
                     existing.Status = FriendshipStatus.Pending;
                     existing.CreatedAtUtc = DateTime.UtcNow;
                     existing.UpdatedAtUtc = null;
-                    _unitOfWork.Friendships.Update(existing);
-                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                    if (!await TrySaveAsync(cancellationToken))
+                    {
+                        return FriendshipConflict();
+                    }
 
                     var reRequested = await _unitOfWork.Friendships.GetByIdWithUsersAsync(existing.Id, cancellationToken);
                     _logger.LogInformation("User {RequesterId} re-sent friend request {RequestId} to {AddresseeId}",
@@ -144,7 +149,10 @@ public class FriendsController : ControllerBase
         };
 
         await _unitOfWork.Friendships.AddAsync(friendship, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return FriendshipConflict();
+        }
 
         var created = await _unitOfWork.Friendships.GetByIdWithUsersAsync(friendship.Id, cancellationToken);
         _logger.LogInformation("User {RequesterId} sent friend request {RequestId} to {AddresseeId}",
@@ -162,18 +170,19 @@ public class FriendsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> AcceptFriendRequest(int requestId, CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var friendship = await _unitOfWork.Friendships.GetByIdWithUsersAsync(requestId, cancellationToken);
         if (friendship is null)
         {
-            return NotFound(new { message = $"Friend request with ID {requestId} not found." });
+            return Problem($"Friend request with ID {requestId} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         if (friendship.AddresseeId != currentUserId.Value)
@@ -183,14 +192,16 @@ public class FriendsController : ControllerBase
 
         if (friendship.Status != FriendshipStatus.Pending)
         {
-            return BadRequest(new { message = $"Cannot accept a request with status '{friendship.Status}'." });
+            return Problem($"Cannot accept a request with status '{friendship.Status}'.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         friendship.Status = FriendshipStatus.Accepted;
         friendship.UpdatedAtUtc = DateTime.UtcNow;
 
-        _unitOfWork.Friendships.Update(friendship);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return FriendshipConflict();
+        }
 
         _logger.LogInformation("User {UserId} accepted friend request {RequestId}", currentUserId.Value, requestId);
 
@@ -207,18 +218,19 @@ public class FriendsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeclineFriendRequest(int requestId, CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var friendship = await _unitOfWork.Friendships.GetByIdAsync(requestId, cancellationToken);
         if (friendship is null)
         {
-            return NotFound(new { message = $"Friend request with ID {requestId} not found." });
+            return Problem($"Friend request with ID {requestId} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         if (friendship.AddresseeId != currentUserId.Value)
@@ -228,14 +240,16 @@ public class FriendsController : ControllerBase
 
         if (friendship.Status != FriendshipStatus.Pending)
         {
-            return BadRequest(new { message = $"Cannot decline a request with status '{friendship.Status}'." });
+            return Problem($"Cannot decline a request with status '{friendship.Status}'.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         friendship.Status = FriendshipStatus.Declined;
         friendship.UpdatedAtUtc = DateTime.UtcNow;
 
-        _unitOfWork.Friendships.Update(friendship);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return FriendshipConflict();
+        }
 
         _logger.LogInformation("User {UserId} declined friend request {RequestId}", currentUserId.Value, requestId);
         return NoContent();
@@ -250,18 +264,19 @@ public class FriendsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CancelFriendRequest(int requestId, CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var friendship = await _unitOfWork.Friendships.GetByIdAsync(requestId, cancellationToken);
         if (friendship is null)
         {
-            return NotFound(new { message = $"Friend request with ID {requestId} not found." });
+            return Problem($"Friend request with ID {requestId} not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         if (friendship.RequesterId != currentUserId.Value)
@@ -271,11 +286,14 @@ public class FriendsController : ControllerBase
 
         if (friendship.Status != FriendshipStatus.Pending)
         {
-            return BadRequest(new { message = "Only pending friend requests can be cancelled." });
+            return Problem("Only pending friend requests can be cancelled.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         _unitOfWork.Friendships.Delete(friendship);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return FriendshipConflict();
+        }
 
         _logger.LogInformation("User {UserId} cancelled outgoing friend request {RequestId}", currentUserId.Value, requestId);
         return NoContent();
@@ -288,26 +306,51 @@ public class FriendsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RemoveFriend(int friendUserId, CancellationToken cancellationToken)
     {
         var currentUserId = User.GetUserId();
         if (currentUserId is null)
         {
-            return Unauthorized(new { message = "Authentication token is missing or invalid." });
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var friendship = await _unitOfWork.Friendships.GetFriendshipBetweenAsync(currentUserId.Value, friendUserId, cancellationToken);
         if (friendship is null || friendship.Status != FriendshipStatus.Accepted)
         {
-            return NotFound(new { message = "Friendship not found." });
+            return Problem("Friendship not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         _unitOfWork.Friendships.Delete(friendship);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await TrySaveAsync(cancellationToken))
+        {
+            return FriendshipConflict();
+        }
 
         _logger.LogInformation("User {UserId} removed friend {FriendUserId}", currentUserId.Value, friendUserId);
         return NoContent();
     }
+
+    private async Task<bool> TrySaveAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: FriendshipConfiguration.UserPairIndex })
+        {
+            return false;
+        }
+    }
+
+    private ObjectResult FriendshipConflict() =>
+        Problem("The friendship changed. Refresh and try again.", statusCode: StatusCodes.Status409Conflict);
 
     private static FriendDto? MapToFriendDto(Friendship f, int currentUserId)
     {

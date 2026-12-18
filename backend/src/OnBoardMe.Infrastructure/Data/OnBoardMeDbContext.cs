@@ -24,10 +24,18 @@ public class OnBoardMeDbContext : DbContext
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<FileAttachment> FileAttachments => Set<FileAttachment>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+    public DbSet<ArticleImport> ArticleImports => Set<ArticleImport>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(OnBoardMeDbContext).Assembly);
+        modelBuilder.Entity<ArticleImport>(entity =>
+        {
+            entity.ToTable("article_imports");
+            entity.HasKey(batch => new { batch.UserId, batch.Digest });
+            entity.Property(batch => batch.Digest).HasMaxLength(64);
+            entity.HasOne<User>().WithMany().HasForeignKey(batch => batch.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 }

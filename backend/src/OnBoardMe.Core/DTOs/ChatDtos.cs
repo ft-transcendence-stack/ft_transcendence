@@ -22,10 +22,14 @@ public record ChatMessageDto(
 /// <summary>
 /// Data Transfer Object for sending a direct chat message.
 /// </summary>
+/// <param name="Content" example="Can you review the onboarding guide?">Message text.</param>
 public record SendMessageDto(
     [Required, MinLength(1), MaxLength(4000)]
     string Content
 );
+
+/// <summary>Number of unread direct chat messages for the current user.</summary>
+public record UnreadChatCountDto(int UnreadCount);
 
 /// <summary>
 /// Data Transfer Object summarizing an active 1-on-1 conversation for the chat sidebar.

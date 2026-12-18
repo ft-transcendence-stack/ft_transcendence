@@ -9,6 +9,8 @@ namespace OnBoardMe.Infrastructure.Data.Configurations;
 /// </summary>
 public class FriendshipConfiguration : IEntityTypeConfiguration<Friendship>
 {
+    public const string UserPairIndex = "IX_friendships_UserPair";
+
     public void Configure(EntityTypeBuilder<Friendship> builder)
     {
         builder.ToTable("friendships");
@@ -25,11 +27,15 @@ public class FriendshipConfiguration : IEntityTypeConfiguration<Friendship>
             .HasForeignKey(f => f.AddresseeId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        builder.HasIndex(f => new { f.RequesterId, f.AddresseeId })
-            .IsUnique();
+        builder.Property<int>("FirstUserId")
+            .HasComputedColumnSql("""LEAST("RequesterId", "AddresseeId")""", stored: true);
+        builder.Property<int>("SecondUserId")
+            .HasComputedColumnSql("""GREATEST("RequesterId", "AddresseeId")""", stored: true);
+        builder.HasIndex("FirstUserId", "SecondUserId").HasDatabaseName(UserPairIndex).IsUnique();
 
         builder.Property(f => f.Status)
-            .IsRequired();
+            .IsRequired()
+            .IsConcurrencyToken();
 
         builder.Property(f => f.CreatedAtUtc)
             .IsRequired();

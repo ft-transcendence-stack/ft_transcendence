@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using OnBoardMe.Core.Interfaces;
 
 namespace OnBoardMe.Api.Services;
@@ -8,50 +7,69 @@ namespace OnBoardMe.Api.Services;
 /// </summary>
 public class PresenceTracker : IPresenceTracker
 {
-    private readonly ConcurrentDictionary<int, HashSet<string>> _onlineUsers = new();
+    private readonly Dictionary<int, HashSet<string>> _onlineUsers = new();
+    private readonly object _connectionsLock = new();
+    private readonly SemaphoreSlim[] _transitionLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    public async Task RunTransitionAsync(int userId, Func<Task> transition)
+    {
+        var gate = _transitionLocks[(uint)userId % _transitionLocks.Length];
+        await gate.WaitAsync();
+        try
+        {
+            await transition();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
 
     public bool UserConnected(int userId, string connectionId)
     {
-        var connections = _onlineUsers.GetOrAdd(userId, _ => new HashSet<string>());
-        lock (connections)
+        lock (_connectionsLock)
         {
-            var wasEmpty = connections.Count == 0;
-            connections.Add(connectionId);
-            return wasEmpty;
+            if (_onlineUsers.TryGetValue(userId, out var connections))
+            {
+                connections.Add(connectionId);
+                return false;
+            }
+
+            _onlineUsers.Add(userId, [connectionId]);
+            return true;
         }
     }
 
     public bool UserDisconnected(int userId, string connectionId)
     {
-        if (!_onlineUsers.TryGetValue(userId, out var connections))
+        lock (_connectionsLock)
         {
-            return false;
-        }
-
-        lock (connections)
-        {
-            connections.Remove(connectionId);
-            if (connections.Count > 0)
+            if (!_onlineUsers.TryGetValue(userId, out var connections) ||
+                !connections.Remove(connectionId) || connections.Count > 0)
             {
                 return false;
             }
 
-            _onlineUsers.TryRemove(new KeyValuePair<int, HashSet<string>>(userId, connections));
+            _onlineUsers.Remove(userId);
             return true;
         }
     }
 
     public bool IsUserOnline(int userId)
     {
-        return _onlineUsers.TryGetValue(userId, out var connections) && connections.Count > 0;
+        lock (_connectionsLock)
+        {
+            return _onlineUsers.ContainsKey(userId);
+        }
     }
 
     public IReadOnlyCollection<int> GetOnlineUserIds()
     {
-        return _onlineUsers
-            .Where(kvp => kvp.Value.Count > 0)
-            .Select(kvp => kvp.Key)
-            .ToList();
+        lock (_connectionsLock)
+        {
+            return _onlineUsers.Keys.ToArray();
+        }
     }
 }
 

@@ -23,3 +23,6 @@ public record NotificationDto(
 /// </summary>
 public record UnreadNotificationCountDto(int UnreadCount);
 
+/// <summary>Number of messages or notifications marked as read by the current operation.</summary>
+public record MarkedAsReadCountDto(int MarkedAsRead);
+

@@ -1,9 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
+using OnBoardMe.Infrastructure.Data;
 
 namespace OnBoardMe.Api.Controllers;
 
 /// <summary>
-/// Health check endpoint to verify backend service readiness and Docker container health.
+/// Reports API liveness and PostgreSQL readiness.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -16,16 +17,30 @@ public class HealthController : ControllerBase
         _environment = environment;
     }
 
+    /// <summary>Reports whether the API process is responding.</summary>
     [HttpGet]
+    [ProducesResponseType(typeof(HealthResponse), StatusCodes.Status200OK)]
     public IActionResult Get()
     {
-        return Ok(new
+        return Ok(new HealthResponse("Healthy", DateTime.UtcNow, _environment.EnvironmentName, "1.0.0"));
+    }
+
+    /// <summary>Reports whether the running API can connect to PostgreSQL.</summary>
+    [HttpGet("ready")]
+    [ProducesResponseType(typeof(HealthResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetReadiness(
+        [FromServices] OnBoardMeDbContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!await context.Database.CanConnectAsync(cancellationToken))
         {
-            status = "Healthy",
-            timestamp = DateTime.UtcNow,
-            environment = _environment.EnvironmentName,
-            version = "1.0.0"
-        });
+            return Problem("PostgreSQL is unavailable.", statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return Get();
     }
 }
+
+public record HealthResponse(string Status, DateTime Timestamp, string Environment, string Version);
 

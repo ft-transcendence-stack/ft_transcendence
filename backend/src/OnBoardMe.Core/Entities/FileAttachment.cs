@@ -13,6 +13,7 @@ public class FileAttachment : BaseEntity
     public string FilePath { get; set; } = string.Empty;
     public string ContentType { get; set; } = string.Empty;
     public long FileSizeBytes { get; set; }
+    public byte[]? Content { get; set; }
     public AttachmentType Type { get; set; } = AttachmentType.ArticleAttachment;
 
     public int UploaderId { get; set; }

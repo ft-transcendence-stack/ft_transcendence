@@ -99,6 +99,7 @@ namespace OnBoardMe.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer");
 
                     b.Property<string>("Title")
@@ -123,6 +124,23 @@ namespace OnBoardMe.Infrastructure.Migrations
                     b.HasIndex("CategoryId");
 
                     b.ToTable("articles", (string)null);
+                });
+
+            modelBuilder.Entity("OnBoardMe.Core.Entities.ArticleImport", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Digest")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("ArticleCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "Digest");
+
+                    b.ToTable("article_imports", (string)null);
                 });
 
             modelBuilder.Entity("OnBoardMe.Core.Entities.ArticleTag", b =>
@@ -270,6 +288,9 @@ namespace OnBoardMe.Infrastructure.Migrations
                     b.Property<int?>("ArticleId")
                         .HasColumnType("integer");
 
+                    b.Property<byte[]>("Content")
+                        .HasColumnType("bytea");
+
                     b.Property<string>("ContentType")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -309,7 +330,9 @@ namespace OnBoardMe.Infrastructure.Migrations
 
                     b.HasIndex("ArticleId");
 
-                    b.HasIndex("UploaderId");
+                    b.HasIndex("UploaderId", "Type")
+                        .IsUnique()
+                        .HasFilter(" \"Type\" = 0 AND \"Content\" IS NOT NULL ");
 
                     b.ToTable("file_attachments", (string)null);
                 });
@@ -328,10 +351,21 @@ namespace OnBoardMe.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("FirstUserId")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("integer")
+                        .HasComputedColumnSql("LEAST(\"RequesterId\", \"AddresseeId\")", true);
+
                     b.Property<int>("RequesterId")
                         .HasColumnType("integer");
 
+                    b.Property<int>("SecondUserId")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("integer")
+                        .HasComputedColumnSql("GREATEST(\"RequesterId\", \"AddresseeId\")", true);
+
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
@@ -341,8 +375,11 @@ namespace OnBoardMe.Infrastructure.Migrations
 
                     b.HasIndex("AddresseeId");
 
-                    b.HasIndex("RequesterId", "AddresseeId")
-                        .IsUnique();
+                    b.HasIndex("RequesterId");
+
+                    b.HasIndex("FirstUserId", "SecondUserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_friendships_UserPair");
 
                     b.ToTable("friendships", (string)null);
                 });
@@ -367,6 +404,9 @@ namespace OnBoardMe.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("PendingDelivery")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTime?>("ReadAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -395,6 +435,9 @@ namespace OnBoardMe.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "IsRead", "CreatedAtUtc");
+
+                    b.HasIndex(new[] { "Id" }, "IX_notifications_PendingDelivery")
+                        .HasFilter(" \"PendingDelivery\" ");
 
                     b.ToTable("notifications", (string)null);
                 });
@@ -514,6 +557,15 @@ namespace OnBoardMe.Infrastructure.Migrations
                     b.Navigation("CategoryEntity");
                 });
 
+            modelBuilder.Entity("OnBoardMe.Core.Entities.ArticleImport", b =>
+                {
+                    b.HasOne("OnBoardMe.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OnBoardMe.Core.Entities.ArticleTag", b =>
                 {
                     b.HasOne("OnBoardMe.Core.Entities.Article", "Article")
@@ -576,7 +628,7 @@ namespace OnBoardMe.Infrastructure.Migrations
                     b.HasOne("OnBoardMe.Core.Entities.Article", "Article")
                         .WithMany("Attachments")
                         .HasForeignKey("ArticleId")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("OnBoardMe.Core.Entities.User", "Uploader")
                         .WithMany("UploadedFiles")

@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using OnBoardMe.Api.Hubs;
 using OnBoardMe.Core.DTOs;
@@ -26,17 +27,20 @@ public class ChatDispatchService
     private readonly IHubContext<ChatHub> _chatHub;
     private readonly IHubContext<NotificationHub> _notificationHub;
     private readonly ILogger<ChatDispatchService> _logger;
+    private readonly PartitionedRateLimiter<int> _sendLimiter;
 
     public ChatDispatchService(
         IUnitOfWork unitOfWork,
         IHubContext<ChatHub> chatHub,
         IHubContext<NotificationHub> notificationHub,
-        ILogger<ChatDispatchService> logger)
+        ILogger<ChatDispatchService> logger,
+        PartitionedRateLimiter<int> sendLimiter)
     {
         _unitOfWork = unitOfWork;
         _chatHub = chatHub;
         _notificationHub = notificationHub;
         _logger = logger;
+        _sendLimiter = sendLimiter;
     }
 
     public async Task<ChatSendResult> SendMessageAsync(
@@ -54,6 +58,12 @@ public class ChatDispatchService
         if (trimmedContent.Length == 0 || trimmedContent.Length > 4000)
         {
             return new ChatSendResult(false, StatusCodes.Status400BadRequest, "Message content must be between 1 and 4000 characters.", null);
+        }
+
+        using var permit = _sendLimiter.AttemptAcquire(senderId);
+        if (!permit.IsAcquired)
+        {
+            return new ChatSendResult(false, StatusCodes.Status429TooManyRequests, "Message limit reached. Try again in a minute.", null);
         }
 
         var receiver = await _unitOfWork.Users.GetByIdAsync(receiverId, cancellationToken);
@@ -94,6 +104,12 @@ public class ChatDispatchService
         _logger.LogInformation("Chat message {MessageId} sent from {SenderId} to {ReceiverId}", message.Id, senderId, receiverId);
 
         return new ChatSendResult(true, StatusCodes.Status201Created, null, dto);
+    }
+
+    public async Task<bool> CanSendTypingIndicatorAsync(int senderId, int receiverId, CancellationToken cancellationToken)
+    {
+        var friendship = await _unitOfWork.Friendships.GetFriendshipBetweenAsync(senderId, receiverId, cancellationToken);
+        return friendship?.Status != FriendshipStatus.Blocked;
     }
 
     public async Task<int> MarkConversationAsReadAsync(

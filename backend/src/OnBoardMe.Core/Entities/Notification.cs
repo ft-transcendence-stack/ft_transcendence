@@ -15,6 +15,7 @@ public class Notification : BaseEntity
     public string Message { get; set; } = string.Empty;
     public NotificationType Type { get; set; } = NotificationType.General;
     public bool IsRead { get; set; }
+    public bool PendingDelivery { get; set; }
     public DateTime? ReadAtUtc { get; set; }
 
     public string? RelatedEntityType { get; set; }

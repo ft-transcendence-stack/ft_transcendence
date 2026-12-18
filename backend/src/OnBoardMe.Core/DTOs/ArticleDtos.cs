@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using OnBoardMe.Core.Enums;
 
 namespace OnBoardMe.Core.DTOs;
@@ -32,8 +33,8 @@ public record CreateArticleDto(
     [Required]
     string Content,
 
-    [Required, MaxLength(100)]
-    string Category,
+    [MaxLength(100)]
+    string? Category = null,
 
     int? CategoryId = null,
 
@@ -52,12 +53,12 @@ public record UpdateArticleDto(
     [Required]
     string Content,
 
-    [Required, MaxLength(100)]
-    string Category,
+    [MaxLength(100)]
+    string? Category = null,
 
     int? CategoryId = null,
 
-    ArticleStatus Status = ArticleStatus.Published,
+    ArticleStatus? Status = null,
 
     List<string>? Tags = null
 );
@@ -66,7 +67,7 @@ public record UpdateArticleDto(
 /// Data Transfer Object for updating an article's publication status.
 /// </summary>
 public record UpdateArticleStatusDto(
-    [Required]
+    [property: JsonRequired]
     ArticleStatus Status
 );
 
