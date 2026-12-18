@@ -5,11 +5,15 @@
 !.env.example
 
 # Build results
+[Bb]in/
+[Oo]bj/
 /backend/**/bin/
 /backend/**/obj/
+.local/
+.nuget/
+**/.nuget/
 
 # Local settings and secrets
-/backend/**/appsettings.Development.json
 /backend/**/appsettings.Local.json
 
 # Rider / Visual Studio user specific files
@@ -38,6 +42,7 @@ pnpm-debug.log*
 .DS_Store
 .AppleDouble
 .LSOverride
+Library/
 
 # Windows
 Thumbs.db

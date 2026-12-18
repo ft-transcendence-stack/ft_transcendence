@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:15-alpine
@@ -13,6 +11,11 @@ services:
       - pgdata:/var/lib/postgresql/data
     ports:
       - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   backend:
     build:
@@ -23,8 +26,11 @@ services:
     environment:
       - ConnectionStrings__DefaultConnection=Host=db;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - ReverseProxy__Address=172.29.87.2
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     expose:
       - "8080"
 
@@ -49,6 +55,15 @@ services:
     depends_on:
       - backend
       - frontend
+    networks:
+      default:
+        ipv4_address: 172.29.87.2
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.87.0/24
 
 volumes:
   pgdata:

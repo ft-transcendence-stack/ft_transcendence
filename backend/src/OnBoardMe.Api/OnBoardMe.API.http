@@ -1,0 +1,265 @@
+@OnBoardMe.Api_HostAddress = http://localhost:5148
+
+### Health Check Endpoint
+GET {{OnBoardMe.Api_HostAddress}}/api/health
+Accept: application/json
+
+### Register the account to promote using the operator command in the README
+# @name registerAdmin
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "adminUser",
+  "email": "admin@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Login Admin (Returns JWT Token)
+# @name loginAdmin
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Register Second User (Standard Member)
+# @name registerMember
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "johnDoe",
+  "email": "john@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Login Member (Returns JWT Token)
+# @name loginMember
+POST {{OnBoardMe.Api_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "john@learnhub.local",
+  "password": "SecurePassword123!"
+}
+
+### Get Current User Profile (Protected)
+GET {{OnBoardMe.Api_HostAddress}}/api/auth/me
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Accept: application/json
+
+### ================= CATEGORIES =================
+
+### Get All Categories
+GET {{OnBoardMe.Api_HostAddress}}/api/categories
+Accept: application/json
+
+### Create Category (Admin Only - Protected)
+POST {{OnBoardMe.Api_HostAddress}}/api/categories
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{
+  "name": "Frontend Architecture",
+  "description": "Guides and patterns for building the React client."
+}
+
+### ================= ARTICLES CRUD & RBAC =================
+
+### Get All Published Articles
+GET {{OnBoardMe.Api_HostAddress}}/api/articles
+Accept: application/json
+
+### Create Article (Authenticated)
+# @name createArticle
+POST {{OnBoardMe.Api_HostAddress}}/api/articles
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{
+  "title": "Getting Started with SignalR in React",
+  "content": "This article explains how to configure SignalR hub connection with JWT authentication.",
+  "category": "Frontend Architecture",
+  "tags": ["react", "signalr", "websockets"]
+}
+
+### Get Article by ID
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/1
+Accept: application/json
+
+### Update Article (Admin or Author)
+PUT {{OnBoardMe.Api_HostAddress}}/api/articles/1
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{
+  "title": "Getting Started with SignalR in React (Updated)",
+  "content": "Updated content with reconnection logic and group subscriptions.",
+  "category": "Frontend Architecture",
+  "tags": ["react", "signalr", "realtime"]
+}
+
+### Change Article Status (Admin Only)
+PATCH {{OnBoardMe.Api_HostAddress}}/api/articles/1/status
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{
+  "status": 2
+}
+
+### Delete Article (Admin Only)
+DELETE {{OnBoardMe.Api_HostAddress}}/api/articles/1
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### ================= ADVANCED SEARCH (BE-007) =================
+
+### 1. Keyword Search
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/search?query=SignalR
+Accept: application/json
+
+### 2. Search with Category Filter & Sorting by Most Viewed
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/search?category=Frontend Architecture&sortBy=views
+Accept: application/json
+
+### 3. Search with Tag Filter & Pagination (Page 1, 5 per page)
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/search?tag=react&page=1&pageSize=5
+Accept: application/json
+
+### 4. Combined Search: Query + Category + Tag + Sort + Pagination
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/search?query=react&category=Frontend Architecture&tag=signalr&sortBy=newest&page=1&pageSize=10
+Accept: application/json
+
+### ================= COMMENTS & LIVE DISCUSSIONS (BE-009 & BE-013) =================
+
+### Get Comments for an Article
+GET {{OnBoardMe.Api_HostAddress}}/api/articles/1/comments
+Accept: application/json
+
+### Add a Comment to an Article (Authenticated - Broadcasts to Room)
+# @name createComment
+POST {{OnBoardMe.Api_HostAddress}}/api/articles/1/comments
+Authorization: Bearer {{loginMember.response.body.token}}
+Content-Type: application/json
+
+{
+  "content": "Great documentation! Did you also configure reconnect policies for SignalR?"
+}
+
+### Edit a Comment (Author or Admin Only - Broadcasts to Room)
+PUT {{OnBoardMe.Api_HostAddress}}/api/comments/1
+Authorization: Bearer {{loginMember.response.body.token}}
+Content-Type: application/json
+
+{
+  "content": "Great documentation! I confirmed reconnect policies work with .withAutomaticReconnect()."
+}
+
+### Delete a Comment (Author or Admin Moderation - Broadcasts to Room)
+DELETE {{OnBoardMe.Api_HostAddress}}/api/comments/1
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### ================= USERS & PROFILES (BE-004) =================
+
+### Search / Discover Users (Paginated)
+GET {{OnBoardMe.Api_HostAddress}}/api/users?query=john&page=1&pageSize=10
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Accept: application/json
+
+### Get My Profile
+GET {{OnBoardMe.Api_HostAddress}}/api/users/me
+Authorization: Bearer {{loginMember.response.body.token}}
+Accept: application/json
+
+### Update My Profile (Username & Avatar URL)
+PUT {{OnBoardMe.Api_HostAddress}}/api/users/me
+Authorization: Bearer {{loginMember.response.body.token}}
+Content-Type: application/json
+
+{
+  "username": "johnDoeUpdated",
+  "avatarUrl": "https://api.dicebear.com/9.x/initials/svg?seed=JohnDoe"
+}
+
+### Get Public User Profile by ID
+GET {{OnBoardMe.Api_HostAddress}}/api/users/2
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Accept: application/json
+
+### Update User Role (Admin Only)
+PATCH {{OnBoardMe.Api_HostAddress}}/api/users/2/role
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{
+  "role": 1
+}
+
+### ================= FRIENDS (BE-005) =================
+
+### Send Friend Request to User #2
+# @name sendFriendRequest
+POST {{OnBoardMe.Api_HostAddress}}/api/friends/requests/2
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### List Incoming & Outgoing Friend Requests
+GET {{OnBoardMe.Api_HostAddress}}/api/friends/requests
+Authorization: Bearer {{loginMember.response.body.token}}
+Accept: application/json
+
+### Accept Friend Request #1 (As Recipient)
+POST {{OnBoardMe.Api_HostAddress}}/api/friends/requests/1/accept
+Authorization: Bearer {{loginMember.response.body.token}}
+
+### Decline Friend Request #1 (As Recipient)
+POST {{OnBoardMe.Api_HostAddress}}/api/friends/requests/1/decline
+Authorization: Bearer {{loginMember.response.body.token}}
+
+### Cancel Outgoing Friend Request #1 (As Requester)
+DELETE {{OnBoardMe.Api_HostAddress}}/api/friends/requests/1
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### List Accepted Friends
+GET {{OnBoardMe.Api_HostAddress}}/api/friends
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Accept: application/json
+
+### Remove Friend (Unfriend User #2)
+DELETE {{OnBoardMe.Api_HostAddress}}/api/friends/2
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### ================= REAL-TIME CHAT (BE-011) =================
+
+### Send Direct Message to User #2 (Persists & Broadcasts via SignalR /hub/chat)
+POST {{OnBoardMe.Api_HostAddress}}/api/chat/messages/2
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{
+  "content": "Hey John! Welcome to the team onboarding platform."
+}
+
+### Get Active Conversations
+GET {{OnBoardMe.Api_HostAddress}}/api/chat/conversations
+Authorization: Bearer {{loginMember.response.body.token}}
+Accept: application/json
+
+### Get Message History with User #1
+GET {{OnBoardMe.Api_HostAddress}}/api/chat/messages/1?page=1&pageSize=30
+Authorization: Bearer {{loginMember.response.body.token}}
+Accept: application/json
+
+### Mark Conversation as Read
+POST {{OnBoardMe.Api_HostAddress}}/api/chat/messages/1/read
+Authorization: Bearer {{loginMember.response.body.token}}
+
+### Get Total Unread Chat Count
+GET {{OnBoardMe.Api_HostAddress}}/api/chat/unread-count
+Authorization: Bearer {{loginMember.response.body.token}}
+Accept: application/json
+
+
+
