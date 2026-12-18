@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using OnBoardMe.Core.Enums;
 
 namespace OnBoardMe.Core.DTOs;
@@ -16,11 +17,37 @@ public record UserResponseDto(
 );
 
 /// <summary>
-/// Data Transfer Object for user registration.
+/// Data Transfer Object for public user profile display.
 /// </summary>
-public record CreateUserDto(
+public record UserProfileDto(
+    int Id,
     string Username,
-    string Email,
-    string Password
+    string? AvatarUrl,
+    UserRole Role,
+    bool IsOnline,
+    DateTime CreatedAtUtc,
+    int ArticleCount,
+    FriendshipStatus? FriendshipStatusWithCaller
 );
 
+/// <summary>
+/// Data Transfer Object for user discovery and search results.
+/// </summary>
+public record UserSummaryDto(
+    int Id,
+    string Username,
+    string? AvatarUrl,
+    UserRole Role,
+    bool IsOnline
+);
+
+/// <summary>
+/// Data Transfer Object for updating profile settings.
+/// </summary>
+public record UpdateProfileDto(
+    [MinLength(3), MaxLength(50)]
+    string? Username,
+
+    [MaxLength(500)]
+    string? AvatarUrl
+);

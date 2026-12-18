@@ -7,6 +7,7 @@ using Microsoft.OpenApi;
 using OnBoardMe.Api.Hubs;
 using OnBoardMe.Api.Middleware;
 using OnBoardMe.Api.Services;
+using OnBoardMe.Core.Common;
 using OnBoardMe.Core.Interfaces;
 using OnBoardMe.Infrastructure;
 using OnBoardMe.Infrastructure.Data;
@@ -95,6 +96,12 @@ builder.Services.AddAuthentication(options =>
             return Task.CompletedTask;
         }
     };
+});
+
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("RequireAdminRole", policy => policy.RequireRole(AppRoles.Admin));
+    options.AddPolicy("RequireMemberRole", policy => policy.RequireRole(AppRoles.Admin, AppRoles.Member));
 });
 
 builder.Services.AddCors(options =>

@@ -12,4 +12,6 @@ public interface IUserRepository : IRepository<User>
     Task<bool> ExistsByEmailAsync(string email, CancellationToken cancellationToken = default);
     Task<bool> ExistsByUsernameAsync(string username, CancellationToken cancellationToken = default);
     Task<int> CountAsync(CancellationToken cancellationToken = default);
+    Task<User?> GetProfileWithDetailsAsync(int id, CancellationToken cancellationToken = default);
+    Task<(IReadOnlyList<User> Items, int TotalCount)> SearchUsersAsync(string? query, int page, int pageSize, CancellationToken cancellationToken = default);
 }

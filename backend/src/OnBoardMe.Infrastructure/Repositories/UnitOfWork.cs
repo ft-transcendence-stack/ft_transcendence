@@ -1,3 +1,4 @@
+using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Interfaces;
 using OnBoardMe.Infrastructure.Data;
 
@@ -11,6 +12,14 @@ public class UnitOfWork : IUnitOfWork
     private readonly OnBoardMeDbContext _context;
     private IArticleRepository? _articles;
     private IUserRepository? _users;
+    private IRepository<Category>? _categories;
+    private IRepository<Tag>? _tags;
+    private ICommentRepository? _comments;
+    private IFriendshipRepository? _friendships;
+    private IRepository<ChatMessage>? _chatMessages;
+    private IRepository<Notification>? _notifications;
+    private IRepository<FileAttachment>? _fileAttachments;
+    private IRepository<ApiKey>? _apiKeys;
     private bool _disposed;
 
     public UnitOfWork(OnBoardMeDbContext context)
@@ -20,6 +29,14 @@ public class UnitOfWork : IUnitOfWork
 
     public IArticleRepository Articles => _articles ??= new ArticleRepository(_context);
     public IUserRepository Users => _users ??= new UserRepository(_context);
+    public IRepository<Category> Categories => _categories ??= new Repository<Category>(_context);
+    public IRepository<Tag> Tags => _tags ??= new Repository<Tag>(_context);
+    public ICommentRepository Comments => _comments ??= new CommentRepository(_context);
+    public IFriendshipRepository Friendships => _friendships ??= new FriendshipRepository(_context);
+    public IRepository<ChatMessage> ChatMessages => _chatMessages ??= new Repository<ChatMessage>(_context);
+    public IRepository<Notification> Notifications => _notifications ??= new Repository<Notification>(_context);
+    public IRepository<FileAttachment> FileAttachments => _fileAttachments ??= new Repository<FileAttachment>(_context);
+    public IRepository<ApiKey> ApiKeys => _apiKeys ??= new Repository<ApiKey>(_context);
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -44,4 +61,3 @@ public class UnitOfWork : IUnitOfWork
         }
     }
 }
-

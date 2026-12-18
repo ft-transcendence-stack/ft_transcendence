@@ -1,15 +1,22 @@
+using System.ComponentModel.DataAnnotations;
+using OnBoardMe.Core.Enums;
+
 namespace OnBoardMe.Core.DTOs;
 
 /// <summary>
-/// Data Transfer Object for returning article details.
+/// Data Transfer Object for returning detailed article data.
 /// </summary>
 public record ArticleResponseDto(
     int Id,
     string Title,
     string Content,
     string Category,
+    int? CategoryId,
+    ArticleStatus Status,
+    int ViewCount,
     int AuthorId,
     string? AuthorUsername,
+    IReadOnlyList<string> Tags,
     DateTime CreatedAtUtc,
     DateTime? UpdatedAtUtc,
     int CommentCount
@@ -19,18 +26,59 @@ public record ArticleResponseDto(
 /// Data Transfer Object for creating a new article.
 /// </summary>
 public record CreateArticleDto(
+    [Required, MinLength(3), MaxLength(200)]
     string Title,
+
+    [Required]
     string Content,
+
+    [Required, MaxLength(100)]
     string Category,
-    int AuthorId
+
+    int? CategoryId = null,
+
+    ArticleStatus Status = ArticleStatus.Published,
+
+    List<string>? Tags = null
 );
 
 /// <summary>
 /// Data Transfer Object for updating an existing article.
 /// </summary>
 public record UpdateArticleDto(
+    [Required, MinLength(3), MaxLength(200)]
     string Title,
+
+    [Required]
     string Content,
-    string Category
+
+    [Required, MaxLength(100)]
+    string Category,
+
+    int? CategoryId = null,
+
+    ArticleStatus Status = ArticleStatus.Published,
+
+    List<string>? Tags = null
 );
 
+/// <summary>
+/// Data Transfer Object for updating an article's publication status.
+/// </summary>
+public record UpdateArticleStatusDto(
+    [Required]
+    ArticleStatus Status
+);
+
+/// <summary>
+/// Data Transfer Object representing advanced article search, filter, sort, and pagination parameters.
+/// </summary>
+public record ArticleSearchQueryDto(
+    string? Query = null,
+    string? Category = null,
+    int? CategoryId = null,
+    string? Tag = null,
+    string? SortBy = "newest",
+    int Page = 1,
+    int PageSize = 10
+);
