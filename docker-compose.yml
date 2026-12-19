@@ -9,8 +9,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
@@ -61,14 +59,49 @@ services:
       timeout: 3s
       retries: 12
 
+  backup:
+    build: ./postgres-backup
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGCONNECT_TIMEOUT: "10"
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-2}
+      BACKUP_MINUTE_UTC: ${BACKUP_MINUTE_UTC:-0}
+    volumes:
+      - pgbackups:/backups
+
+  restore-db:
+    profiles: [recovery]
+    image: postgres:15-alpine
+    network_mode: none
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - pgbackups:/backups:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d postgres']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   proxy:
-    image: nginx:alpine
+    build: ./nginx
     container_name: onboardme_proxy
     restart: always
     ports:
-      - "${HOST_HTTP_PORT:-8088}:80"
+      - "443:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - proxy_tls:/etc/nginx/tls
     depends_on:
       backend:
         condition: service_healthy
@@ -89,3 +122,5 @@ networks:
 
 volumes:
   pgdata:
+  pgbackups:
+  proxy_tls:

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const baseUrl = process.env.SMOKE_BASE_URL ?? 'http://localhost:8088'
+const baseUrl = process.env.SMOKE_BASE_URL ?? 'https://localhost'
 
 async function check(path, expectedStatus, expectedContentType) {
   const response = await fetch(new URL(path, baseUrl), {

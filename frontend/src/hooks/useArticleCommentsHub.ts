@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  HubConnectionBuilder,
-  HubConnectionState,
-  LogLevel,
-} from '@microsoft/signalr'
-import { getStoredToken } from '@/api/authApi'
 import type { CommentDto } from '@/api/commentsApi'
-import { API_BASE_URL } from '@/api/config'
+import { createWorkspaceHub } from '@/lib/workspaceHub'
 
 export type SignalRConnectionStatus = 'Connected' | 'Reconnecting' | 'Disconnected'
 
@@ -18,8 +12,6 @@ interface UseArticleCommentsHubOptions {
   onCommentDeleted?: (commentId: number) => void
   onReconnected?: () => void
 }
-
-const NOTIFICATION_HUB_URL = `${API_BASE_URL}/hub/notifications`
 
 export function useArticleCommentsHub({
   articleId,
@@ -49,16 +41,10 @@ export function useArticleCommentsHub({
       return
     }
 
-    let isDisposed = false
+    const controller = new AbortController()
     const roomId = String(articleId)
 
-    const connection = new HubConnectionBuilder()
-      .withUrl(NOTIFICATION_HUB_URL, {
-        accessTokenFactory: () => getStoredToken() ?? '',
-      })
-      .withAutomaticReconnect()
-      .configureLogging(import.meta.env.DEV ? LogLevel.None : LogLevel.Warning)
-      .build()
+    const { connection, start } = createWorkspaceHub('/hub/notifications', controller.signal)
 
     const handleIncomingComment = (comment: CommentDto) => {
       if (comment && Number(comment.articleId) === articleId) {
@@ -91,32 +77,31 @@ export function useArticleCommentsHub({
     connection.on('CommentDeleted', handleDeletedComment)
 
     connection.onreconnecting(() => {
-      if (!isDisposed) {
+      if (!controller.signal.aborted) {
         setConnectionStatus('Reconnecting')
       }
     })
 
     connection.onreconnected(() => {
-      if (!isDisposed) {
+      if (!controller.signal.aborted) {
         setConnectionStatus('Connected')
         void connection.invoke('JoinArticleRoom', roomId).then(() => {
-          if (!isDisposed) onReconnectedRef.current?.()
+          if (!controller.signal.aborted) onReconnectedRef.current?.()
         }).catch(() => {
-          if (!isDisposed) setConnectionStatus('Disconnected')
+          if (!controller.signal.aborted) setConnectionStatus('Disconnected')
         })
       }
     })
 
     connection.onclose(() => {
-      if (!isDisposed) {
+      if (!controller.signal.aborted) {
         setConnectionStatus('Disconnected')
       }
     })
 
-    connection
-      .start()
+    void start()
       .then(async () => {
-        if (isDisposed) return
+        if (controller.signal.aborted) return
         setConnectionStatus('Connected')
         try {
           await connection.invoke('JoinArticleRoom', roomId)
@@ -125,27 +110,19 @@ export function useArticleCommentsHub({
         }
       })
       .catch(() => {
-        if (!isDisposed) {
+        if (!controller.signal.aborted) {
           setConnectionStatus('Disconnected')
         }
       })
 
     return () => {
-      isDisposed = true
+      controller.abort()
       connection.off('CommentAdded', handleIncomingComment)
       connection.off('CommentUpdated', handleUpdatedComment)
       connection.off('CommentDeleted', handleDeletedComment)
 
-      if (connection.state === HubConnectionState.Connected) {
-        connection
-          .invoke('LeaveArticleRoom', roomId)
-          .catch(() => undefined)
-          .finally(() => {
-            connection.stop().catch(() => undefined)
-          })
-      } else {
-        connection.stop().catch(() => undefined)
-      }
+      // SignalR removes the connection from its article rooms on disconnect.
+      void connection.stop().catch(() => undefined)
     }
   }, [articleId, enabled])
 

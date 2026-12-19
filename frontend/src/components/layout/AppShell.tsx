@@ -8,7 +8,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CircleDot,
   Command,
   FilePlus2,
   KeyRound,
@@ -50,13 +49,9 @@ import { fetchSidebarCategories, getCategoryLabel } from '@/api/articlesApi'
 import { formatUserRole } from '@/api/authApi'
 import { fetchUnreadChatCount } from '@/api/chatApi'
 import { fetchIncomingFriendRequestCount } from '@/api/friendsApi'
-import {
-  getStoredPresence,
-  PRESENCE_CHANGE_EVENT,
-  setStoredPresence,
-  type UserPresenceStatus,
-} from '@/api/profileApi'
+import type { HealthStatus } from '@/api/healthApi'
 import { useLiveNotifications } from '@/hooks/useLiveNotifications'
+import { useSystemHealth } from '@/hooks/useSystemHealth'
 import {
   ARTICLES_CHANGED_EVENT,
   CHAT_UNREAD_CHANGED_EVENT,
@@ -78,7 +73,11 @@ export interface UserSession {
   role: string
   avatarUrl?: string | null
   connectionStatus: 'connected' | 'reconnecting' | 'offline'
-  presence: 'online' | 'away' | 'offline'
+}
+
+export interface AppShellOutletContext {
+  connectionStatus: UserSession['connectionStatus']
+  systemHealth: ReturnType<typeof useSystemHealth>
 }
 
 export interface CategoryItem {
@@ -181,29 +180,6 @@ function getInitials(name: string): string {
       .slice(0, 2) || 'U'
   )
 }
-
-function PresenceIndicator({ status }: { status: UserPresenceStatus }) {
-  return (
-    <span
-      aria-label={`Status: ${status}`}
-      title={`Status: ${status}`}
-      className={cn(
-        'size-2 shrink-0 rounded-full',
-        status === 'Online' && 'bg-emerald-500',
-        status === 'Away' && 'bg-amber-500',
-        status === 'Offline' && 'bg-zinc-400',
-      )}
-    />
-  )
-}
-
-function toPresenceStatus(raw: UserSession['presence']): UserPresenceStatus {
-  if (raw === 'away') return 'Away'
-  if (raw === 'offline') return 'Offline'
-  return 'Online'
-}
-
-const PRESENCE_CYCLE: readonly UserPresenceStatus[] = ['Online', 'Away', 'Offline'] as const
 
 function ConnectionIndicator({ status }: { status: UserSession['connectionStatus'] }) {
   const statusLabel = {
@@ -345,6 +321,7 @@ function SidebarContents({
   isLoadingCategories,
   unreadChatCount,
   pendingFriendRequestsCount,
+  healthStatus,
   pathname,
   activeCategory,
   onSelectLink,
@@ -357,44 +334,25 @@ function SidebarContents({
   isLoadingCategories: boolean
   unreadChatCount: number
   pendingFriendRequestsCount: number
+  healthStatus: HealthStatus
   pathname: string
   activeCategory: string | null
   onSelectLink: (path: string) => void
   onSelectCategory: (categoryId: string) => void
   onLogout?: () => void
 }) {
-  const [presence, setPresence] = useState<UserPresenceStatus>(() =>
-    getStoredPresence(toPresenceStatus(user.presence)),
-  )
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme)
 
   useEffect(() => {
-    const handlePresenceSync = (event: Event) => {
-      const next = (event as CustomEvent<UserPresenceStatus>).detail
-      if (next === 'Online' || next === 'Away' || next === 'Offline') {
-        setPresence(next)
-      }
-    }
     const handleThemeSync = (event: Event) => {
       const next = (event as CustomEvent<ThemeMode>).detail
       if (next === 'light' || next === 'dark') {
         setTheme(next)
       }
     }
-    window.addEventListener(PRESENCE_CHANGE_EVENT, handlePresenceSync)
     window.addEventListener(THEME_CHANGE_EVENT, handleThemeSync)
-    return () => {
-      window.removeEventListener(PRESENCE_CHANGE_EVENT, handlePresenceSync)
-      window.removeEventListener(THEME_CHANGE_EVENT, handleThemeSync)
-    }
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, handleThemeSync)
   }, [])
-
-  const cyclePresence = () => {
-    const currentIndex = PRESENCE_CYCLE.indexOf(presence)
-    const nextPresence = PRESENCE_CYCLE[(currentIndex + 1) % PRESENCE_CYCLE.length]
-    setPresence(nextPresence)
-    setStoredPresence(nextPresence)
-  }
 
   const toggleTheme = () => {
     const nextTheme: ThemeMode = theme === 'dark' ? 'light' : 'dark'
@@ -429,7 +387,7 @@ function SidebarContents({
         ? [{ label: 'Import / Export', to: '/import-export', icon: ArrowLeftRight }]
         : []),
       { label: 'Public API Keys', to: '/api-keys', icon: KeyRound },
-      { label: 'System Health', to: '/health', icon: Activity, status: true },
+      { label: 'System Health', to: '/health', icon: Activity },
     ],
     [isAdmin, pendingFriendRequestsCount, unreadChatCount],
   )
@@ -487,8 +445,18 @@ function SidebarContents({
                     {item.count > 99 ? '99+' : item.count}
                   </span>
                 )}
-                {'status' in item && item.status && (
-                  <span className="size-1.5 rounded-full bg-emerald-500" aria-label="Operational" />
+                {item.to === '/health' && (
+                  <span
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      healthStatus === 'Healthy' && 'bg-emerald-500',
+                      healthStatus === 'Degraded' && 'bg-amber-500',
+                      healthStatus === 'Unhealthy' && 'bg-destructive',
+                      healthStatus === 'Unknown' && 'bg-zinc-400',
+                    )}
+                    aria-label={`Health status: ${healthStatus}`}
+                    title={`Health status: ${healthStatus}`}
+                  />
                 )}
               </Link>
             )
@@ -520,7 +488,7 @@ function SidebarContents({
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-[13px] font-medium">{user.displayName}</span>
-                  <PresenceIndicator status={presence} />
+                  <ConnectionIndicator status={user.connectionStatus} />
                 </span>
                 <span className="block truncate text-xs text-zinc-500">{user.email}</span>
               </span>
@@ -542,22 +510,6 @@ function SidebarContents({
             <DropdownMenuGroup>
               <DropdownMenuItem onSelect={() => onSelectLink('/profile')}>
                 <Settings2 /> Profile Settings
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={(event) => {
-                  event.preventDefault()
-                  cyclePresence()
-                }}
-              >
-                <CircleDot
-                  className={cn(
-                    presence === 'Online' && 'text-emerald-500',
-                    presence === 'Away' && 'text-amber-500',
-                    presence === 'Offline' && 'text-zinc-400',
-                  )}
-                />
-                <span className="flex-1">Status: {presence}</span>
-                <PresenceIndicator status={presence} />
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={toggleTheme}>
                 {theme === 'dark' ? <Sun /> : <Moon />}
@@ -676,7 +628,6 @@ const DEFAULT_USER: UserSession = {
   email: '',
   role: 'Member',
   connectionStatus: 'offline',
-  presence: 'offline',
 }
 
 export function AppShell({
@@ -696,6 +647,7 @@ export function AppShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   const liveNotifications = useLiveNotifications(!providedNotifications)
+  const systemHealth = useSystemHealth()
 
   const [liveCategoriesState, setLiveCategoriesState] = useState<{
     loadedForUser: string | null
@@ -879,12 +831,14 @@ export function AppShell({
     isLoadingCategories,
     unreadChatCount,
     pendingFriendRequestsCount,
+    healthStatus: systemHealth.status,
     pathname: location.pathname,
     activeCategory,
     onSelectLink: handleSelectLink,
     onSelectCategory: handleSelectCategory,
     onLogout,
   }
+  const outletContext: AppShellOutletContext = { connectionStatus: effectiveUser.connectionStatus, systemHealth }
 
   return (
     <div className="flex h-dvh min-h-[480px] overflow-hidden bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
@@ -988,7 +942,9 @@ export function AppShell({
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <div className="flex-1 p-4 sm:p-6">{children ?? <Outlet />}</div>
+          <div className="flex-1 p-4 sm:p-6">
+            {children ?? <Outlet context={outletContext} />}
+          </div>
           <footer className="flex min-h-10 shrink-0 items-center gap-4 border-t border-zinc-200 px-4 text-xs text-zinc-500 sm:px-6 dark:border-zinc-800">
             <Link to="/privacy" className="hover:text-zinc-900 dark:hover:text-zinc-100">
               Privacy Policy

@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  HubConnectionBuilder,
-  LogLevel,
-} from '@microsoft/signalr'
-import { getStoredToken } from '@/api/authApi'
 import type { ChatMessageDto } from '@/api/chatApi'
-import { API_BASE_URL } from '@/api/config'
 import { fetchFriends } from '@/api/friendsApi'
+import { createWorkspaceHub } from '@/lib/workspaceHub'
 
 export type HubConnectionStatus = 'Connected' | 'Reconnecting' | 'Disconnected'
 
@@ -17,8 +12,6 @@ interface UseChatAndPresenceHubOptions {
   onMessagesRead?: (peerUserId: number) => void
   onReconnected?: () => void
 }
-
-const CHAT_PRESENCE_HUB_URL = `${API_BASE_URL}/hub/chat`
 
 export function useChatAndPresenceHub({
   enabled = true,
@@ -49,15 +42,9 @@ export function useChatAndPresenceHub({
   useEffect(() => {
     if (!enabled) return
 
-    let isDisposed = false
+    const controller = new AbortController()
 
-    const connection = new HubConnectionBuilder()
-      .withUrl(CHAT_PRESENCE_HUB_URL, {
-        accessTokenFactory: () => getStoredToken() ?? '',
-      })
-      .withAutomaticReconnect()
-      .configureLogging(import.meta.env.DEV ? LogLevel.None : LogLevel.Warning)
-      .build()
+    const { connection, start } = createWorkspaceHub('/hub/chat', controller.signal)
 
     const handleUserOnline = (payload: number | { userId?: number; id?: number }) => {
       const userId =
@@ -127,33 +114,34 @@ export function useChatAndPresenceHub({
     connection.on('MessagesRead', handleMessagesRead)
 
     connection.onreconnecting(() => {
-      if (!isDisposed) setConnectionStatus('Reconnecting')
+      if (!controller.signal.aborted) setConnectionStatus('Reconnecting')
     })
 
     connection.onreconnected(() => {
-      if (isDisposed) return
+      if (controller.signal.aborted) return
       setConnectionStatus('Connected')
       onReconnectedRef.current?.()
       void fetchFriends().then((friends) => {
-        if (!isDisposed) setOnlineOverrides(new Map(friends.map((friend) => [friend.id, friend.isOnline])))
+        if (!controller.signal.aborted) {
+          setOnlineOverrides(new Map(friends.map((friend) => [friend.id, friend.isOnline])))
+        }
       }).catch(() => undefined)
     })
 
     connection.onclose(() => {
-      if (!isDisposed) setConnectionStatus('Disconnected')
+      if (!controller.signal.aborted) setConnectionStatus('Disconnected')
     })
 
-    connection
-      .start()
+    void start()
       .then(() => {
-        if (!isDisposed) setConnectionStatus('Connected')
+        if (!controller.signal.aborted) setConnectionStatus('Connected')
       })
       .catch(() => {
-        if (!isDisposed) setConnectionStatus('Disconnected')
+        if (!controller.signal.aborted) setConnectionStatus('Disconnected')
       })
 
     return () => {
-      isDisposed = true
+      controller.abort()
       connection.off('UserOnline', handleUserOnline)
       connection.off('UserOffline', handleUserOffline)
       connection.off('PresenceUpdated', handlePresenceUpdated)

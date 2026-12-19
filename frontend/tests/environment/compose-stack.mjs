@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes, randomInt } from 'node:crypto'
+import { getCACertificates, setDefaultCACertificates } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const override = fileURLToPath(new URL('./compose.test.yml', import.meta.url))
 export const fixturePassword = 'Environment fixture password'
 
-export function createComposeStack() {
+export function createComposeStack({ backupEveryMinute = false } = {}) {
   const project = `onboardme-test-${randomBytes(5).toString('hex')}`
   const subnet = `172.30.${randomInt(0, 256)}`
   const password = randomBytes(24).toString('hex')
@@ -19,11 +20,16 @@ export function createComposeStack() {
     POSTGRES_PASSWORD: password,
     JWT_SECRET_KEY: jwtSecret,
     ASPNETCORE_ENVIRONMENT: 'Development',
+    BACKUP_HOUR_UTC: backupEveryMinute ? '*' : '2',
+    BACKUP_MINUTE_UTC: backupEveryMinute ? '*' : '0',
+    BACKUP_RETENTION_DAYS: '14',
     TEST_NETWORK: `${subnet}.0/24`,
     TEST_NETWORK_RANGE: `${subnet}.128/25`,
     TEST_PROXY_ADDRESS: `${subnet}.2`,
   }
   let baseUrl
+  let certificate
+  let previousCertificates
   let stackAttempted = false
 
   function compose(args, timeout = 30_000, input) {
@@ -62,6 +68,7 @@ export function createComposeStack() {
 
   return {
     get baseUrl() { return baseUrl },
+    get certificate() { return certificate },
     compose,
     request,
     register,
@@ -69,10 +76,14 @@ export function createComposeStack() {
       compose(['config', '--quiet'])
       stackAttempted = true
       compose(['up', '--build', '-d', '--wait', '--wait-timeout', '90'], 300_000)
-      baseUrl = `http://${compose(['port', 'proxy', '80'])}`
+      baseUrl = `https://${compose(['port', 'proxy', '443'])}`
+      certificate = compose(['exec', '-T', 'proxy', 'cat', '/etc/nginx/tls/localhost.crt'])
+      previousCertificates = getCACertificates('default')
+      setDefaultCACertificates([...previousCertificates, certificate])
     },
     stop() {
-      if (stackAttempted) compose(['down', '--volumes', '--timeout', '10'], 45_000)
+      if (previousCertificates) setDefaultCACertificates(previousCertificates)
+      if (stackAttempted) compose(['--profile', 'recovery', 'down', '--volumes', '--timeout', '10'], 45_000)
     },
   }
 }

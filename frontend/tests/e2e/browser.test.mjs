@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash, X509Certificate } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
 import { createComposeStack, fixturePassword } from '../environment/compose-stack.mjs'
@@ -6,10 +7,22 @@ import { createComposeStack, fixturePassword } from '../environment/compose-stac
 const stack = createComposeStack()
 const { compose, request, register } = stack
 let browser
+let hubTestAccount
+
+function getHubTestAccount() {
+  hubTestAccount ??= register('browserhubfixture')
+  return hubTestAccount
+}
 
 before(async () => {
-  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL })
   stack.start()
+  const certificate = new X509Certificate(stack.certificate)
+  const publicKey = certificate.publicKey.export({ type: 'spki', format: 'der' })
+  const fingerprint = createHash('sha256').update(publicKey).digest('base64')
+  browser = await chromium.launch({
+    channel: process.env.E2E_BROWSER_CHANNEL,
+    args: [`--ignore-certificate-errors-spki-list=${fingerprint}`],
+  })
 }, { timeout: 340_000 })
 
 after(async () => {
@@ -85,6 +98,157 @@ test('a new member can register in Chromium and sign in from a fresh session', a
     assert.equal(profile.username, 'browsermember')
     await page.getByLabel('Search articles by title, content, or tag').waitFor()
   })
+})
+
+test('authenticated tabs start one notification connection per load without cancellation errors', async () => {
+  const account = await getHubTestAccount()
+  const results = await Promise.allSettled(Array.from({ length: 4 }, () => withPage(async page => {
+    const failures = []
+    let negotiations = 0
+    page.on('console', message => {
+      if (/failed to start the connection|stopped during negotiation/i.test(message.text())) {
+        failures.push(message.text())
+      }
+    })
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/hub/notifications/negotiate') negotiations++
+    })
+
+    await visit(page, '/articles')
+    for (let load = 1; load <= 5; load++) {
+      if (load > 1) await page.reload()
+      await page.getByText('LIVE', { exact: true }).waitFor()
+      assert.deepEqual(failures, [], `SignalR console failures on load ${load}`)
+      assert.equal(negotiations, load, `Expected one notification negotiation on load ${load}`)
+    }
+  }, account)))
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason
+  }
+})
+
+test('the document declares a real SVG favicon', async () => {
+  await withPage(async page => {
+    await visit(page, '/login')
+    const href = await page.locator('link[rel="icon"]').getAttribute('href')
+    assert.equal(href, '/favicon.svg')
+    const icon = await page.evaluate(async path => {
+      const response = await fetch(path)
+      return {
+        status: response.status,
+        contentType: response.headers.get('content-type'),
+        body: await response.text(),
+      }
+    }, href)
+    assert.equal(icon.status, 200)
+    assert.match(icon.contentType, /^image\/svg\+xml\b/)
+    assert.match(icon.body, /<svg\b/)
+  })
+})
+
+test('leaving chat during negotiation cancels the attempt and returning opens one socket', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    const chatNegotiation = '**/hub/chat/negotiate?*'
+    const release = Promise.withResolvers()
+    const failures = []
+    const chatSockets = []
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).pathname === '/hub/chat') chatSockets.push(socket)
+    })
+    page.on('console', message => {
+      if (/stopped during negotiation/i.test(message.text())) failures.push(message.text())
+    })
+    await page.route(chatNegotiation, async route => {
+      await release.promise
+      await route.continue()
+    }, { times: 1 })
+
+    await visit(page, '/articles')
+    try {
+      await Promise.all([
+        page.waitForRequest(chatNegotiation),
+        page.getByRole('link', { name: 'Direct Chat' }).click(),
+      ])
+      await page.getByRole('link', { name: 'Knowledge Base' }).click()
+      await page.getByLabel('Search articles by title, content, or tag').waitFor()
+    } finally {
+      release.resolve()
+    }
+
+    const handshake = page.waitForEvent('websocket', socket => new URL(socket.url()).pathname === '/hub/chat')
+      .then(socket => socket.waitForEvent('framereceived', frame => String(frame.payload).startsWith('{}\x1e')))
+    await page.getByRole('link', { name: 'Direct Chat' }).click()
+    await handshake
+    assert.equal(chatSockets.length, 1)
+    assert.deepEqual(failures, [])
+  }, account)
+})
+
+test('temporary initial negotiation failures are logged and recover without refreshing', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    const statuses = []
+    page.on('response', response => {
+      if (new URL(response.url()).pathname === '/hub/notifications/negotiate') {
+        statuses.push(response.status())
+      }
+    })
+    await page.route('**/hub/notifications/negotiate?*', route =>
+      route.fulfill({ status: 503, body: 'Deliberate test outage' }), { times: 2 })
+    const failure = page.waitForEvent('console', message =>
+      message.type() === 'error' && /failed to start the connection.*503/i.test(message.text()))
+    await visit(page, '/articles')
+    await failure
+    await page.getByText('OFFLINE', { exact: true }).waitFor()
+    await page.getByText('LIVE', { exact: true }).waitFor()
+    assert.deepEqual(statuses, [503, 503, 200])
+  }, account)
+})
+
+for (const { status, expectedAttempts } of [
+  { status: 403, expectedAttempts: 1 },
+  { status: 503, expectedAttempts: 4 },
+]) {
+  test(`initial SignalR failure ${status} stops after ${expectedAttempts} attempt(s)`, async () => {
+    const account = await getHubTestAccount()
+    await withPage(async page => {
+      let attempts = 0
+      await page.route('**/hub/notifications/negotiate?*', route => {
+        attempts++
+        return route.fulfill({ status, body: 'Deliberate test failure' })
+      })
+      // The inbox request starts after the connection succeeds or exhausts its attempts.
+      const inbox = page.waitForResponse(response => new URL(response.url()).pathname === '/api/notifications')
+      await visit(page, '/articles')
+      assert.equal((await inbox).status(), 200)
+      await page.getByText('OFFLINE', { exact: true }).waitFor()
+      assert.equal(attempts, expectedAttempts)
+    }, account)
+  })
+}
+
+test('notifications reconnect after repeated drops without reloading the page', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    const sockets = []
+    await page.routeWebSocket(url => url.pathname === '/hub/notifications', socket => {
+      sockets.push(socket)
+      socket.connectToServer()
+    })
+
+    await visit(page, '/articles')
+    await page.getByText('LIVE', { exact: true }).waitFor()
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      assert.equal(sockets.length, attempt)
+      const negotiated = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/hub/notifications/negotiate')
+      await sockets.at(-1).close({ code: 1011, reason: 'Simulated transport drop' })
+      assert.equal((await negotiated).status(), 200)
+      await page.getByText('LIVE', { exact: true }).waitFor()
+    }
+    assert.equal(sockets.length, 4)
+  }, account)
 })
 
 test('an author saves a draft, an admin publishes it, and a reader finds it through search', async () => {
@@ -187,6 +351,22 @@ test('a member accepts a friend request and replies from the chat page', async (
       page.getByRole('button', { name: 'Accept', exact: true }).click())
     assert.equal(accepted.status(), 200)
 
+    const friend = page.getByRole('listitem').filter({ hasText: '@browserchatsender' })
+    await page.getByRole('tab', { name: /All Friends/ }).click()
+    await friend.getByText('Offline', { exact: true }).waitFor()
+    await withPage(async senderPage => {
+      await visit(senderPage, '/profile')
+      await senderPage.getByRole('status', { name: 'Live presence' }).getByText('Online', { exact: true }).waitFor()
+      await friend.getByText('Online', { exact: true }).waitFor()
+      await withPage(async secondTab => {
+        await visit(secondTab, '/articles')
+        await secondTab.getByText('LIVE', { exact: true }).waitFor()
+        await visit(senderPage, '/privacy')
+        assert.equal(await friend.getByText('Online', { exact: true }).count(), 1)
+      }, sender)
+      await friend.getByText('Offline', { exact: true }).waitFor()
+    }, sender)
+
     await request(`/api/chat/messages/${receiver.id}`, {
       method: 'POST', status: 201, token: sender.token, body: { content: 'Incoming chat fixture' },
     })
@@ -199,4 +379,154 @@ test('a member accepts a friend request and replies from the chat page', async (
     const history = await (await request(`/api/chat/messages/${receiver.id}`, { token: sender.token })).json()
     assert.ok(history.items.some(item => item.content === 'Reply from Chromium'))
   }, receiver)
+})
+
+test('profile edits persist and the default avatar cannot be removed', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    await page.addInitScript(() => localStorage.setItem('onboardme_user_presence', 'Offline'))
+    await visit(page, '/profile')
+    const presence = page.getByRole('status', { name: 'Live presence' })
+    await presence.getByText('Online', { exact: true }).waitFor()
+    assert.equal(await page.getByLabel('Bio & Role Focus').count(), 0)
+    const userMenu = page.getByRole('button', { name: 'User menu for browserhubfixture' }).filter({ visible: true })
+    await userMenu.click()
+    assert.equal(await page.getByRole('menuitem', { name: /^Status:/ }).count(), 0)
+    await page.keyboard.press('Escape')
+
+    const username = page.getByLabel('Username', { exact: true })
+    const save = page.getByRole('button', { name: 'Save changes' })
+    await username.fill('ab')
+    await save.click()
+    await page.getByText('Username must be at least 3 characters long.').waitFor()
+    await username.fill('browserprofileupdated')
+    await save.click()
+    await page.getByText('Profile changes saved.').waitFor()
+
+    const remove = page.getByRole('button', { name: 'Remove', exact: true })
+    assert.equal(await remove.count(), 0)
+    const upload = page.getByLabel('Upload avatar image')
+    await upload.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') })
+    await page.getByText('Only PNG, JPG, and WEBP images are supported.').waitFor()
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 16
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    await upload.setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+    await page.getByText('Avatar updated.', { exact: true }).waitFor()
+    await page.reload()
+    await remove.waitFor()
+    assert.equal(await username.inputValue(), 'browserprofileupdated')
+    const profile = await (await request('/api/users/me', { token: account.token })).json()
+    const storedAvatar = await request(profile.avatarUrl)
+    assert.deepEqual(Buffer.from(await storedAvatar.arrayBuffer()), Buffer.from(png, 'base64'))
+
+    await remove.click()
+    await page.getByText('Default avatar restored.', { exact: true }).waitFor()
+    assert.equal(await remove.count(), 0)
+    await page.reload()
+    await page.getByRole('button', { name: 'Upload', exact: true }).waitFor()
+    assert.equal(await remove.count(), 0)
+    const resetProfile = await (await request('/api/users/me', { token: account.token })).json()
+    assert.equal(resetProfile.avatarUrl, '/api/files/avatars/default')
+  }, account)
+})
+
+test('the sidebar and health page agree through real database and API outages', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    const sidebar = page.getByRole('navigation', { name: 'Primary navigation' })
+    const heading = page.getByRole('heading', { name: 'System Health', exact: true }).locator('..')
+    await visit(page, '/health')
+    await heading.getByText('Healthy', { exact: true }).waitFor()
+    try {
+      compose(['stop', 'db'])
+      await page.getByRole('button', { name: 'Refresh Status' }).click()
+      await heading.getByText('Degraded', { exact: true }).waitFor()
+      await sidebar.getByLabel('Health status: Degraded').waitFor({ timeout: 3000 })
+      await page.getByRole('listitem').filter({ hasText: 'PostgreSQL Database' }).getByText('Unhealthy', { exact: true }).waitFor()
+    } finally {
+      compose(['start', '--wait', '--wait-timeout', '30', 'db'], 45_000)
+    }
+    await page.getByRole('button', { name: 'Refresh Status' }).click()
+    await sidebar.getByLabel('Health status: Healthy').waitFor()
+    await heading.getByText('Healthy', { exact: true }).waitFor()
+
+    try {
+      compose(['stop', 'backend'])
+      await page.getByRole('button', { name: 'Refresh Status' }).click()
+      await page.getByText('Health probe failed').waitFor()
+      await sidebar.getByLabel('Health status: Unhealthy').waitFor()
+      await heading.getByText('Unhealthy', { exact: true }).waitFor()
+      assert.equal(await page.getByRole('listitem').filter({ hasText: 'API Server' }).count(), 0)
+    } finally {
+      compose(['start', '--wait', '--wait-timeout', '30', 'backend'], 45_000)
+    }
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await heading.getByText('Healthy', { exact: true }).waitFor()
+    await sidebar.getByLabel('Health status: Healthy').waitFor()
+    assert.equal(await page.getByText('Health probe failed').count(), 0)
+  }, account)
+})
+
+test('health starts unknown, rejects false readiness and recovers by polling off the health page', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    const sidebar = page.getByRole('navigation', { name: 'Primary navigation' })
+    let readinessRequests = 0
+    const initialProbe = Promise.withResolvers()
+    await page.clock.install()
+    await page.route('**/api/health/ready', async route => {
+      readinessRequests++
+      if (readinessRequests === 1) {
+        await initialProbe.promise
+        await route.fulfill({ status: 200, contentType: 'text/html', body: '<html>Proxy fallback</html>' })
+      } else {
+        await route.continue()
+      }
+    })
+    try {
+      await visit(page, '/articles')
+      await sidebar.getByLabel('Health status: Unknown').waitFor()
+    } finally {
+      initialProbe.resolve()
+    }
+    await sidebar.getByLabel('Health status: Degraded').waitFor()
+    assert.equal(readinessRequests, 1)
+    await page.clock.fastForward(30_000)
+    await sidebar.getByLabel('Health status: Healthy').waitFor()
+    assert.equal(readinessRequests, 2)
+    await sidebar.getByRole('link', { name: /^System Health/ }).click()
+    const heading = page.getByRole('heading', { name: 'System Health', exact: true }).locator('..')
+    await heading.getByText('Healthy', { exact: true }).waitFor()
+    assert.equal(readinessRequests, 2)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await sidebar.getByLabel('Health status: Healthy').waitFor()
+    assert.equal(readinessRequests, 2)
+  }, account)
+})
+
+test('a hung probe times out and manual refresh recovers both indicators', async () => {
+  const account = await getHubTestAccount()
+  await withPage(async page => {
+    const sidebar = page.getByRole('navigation', { name: 'Primary navigation' })
+    const release = Promise.withResolvers()
+    await page.route('**/api/health', async route => {
+      await release.promise
+      await route.abort().catch(() => undefined)
+    }, { times: 1 })
+    try {
+      await visit(page, '/health')
+      await sidebar.getByLabel('Health status: Unhealthy').waitFor({ timeout: 8000 })
+      await page.getByText('The API liveness endpoint is unavailable.').waitFor()
+    } finally {
+      release.resolve()
+    }
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await sidebar.getByLabel('Health status: Healthy').waitFor()
+    await page.getByRole('heading', { name: 'System Health', exact: true }).locator('..')
+      .getByText('Healthy', { exact: true }).waitFor()
+  }, account)
 })
