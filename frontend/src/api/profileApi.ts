@@ -1,41 +1,7 @@
 import { ApiError, formatUserRole, getStoredToken, type UserRole } from '@/api/authApi'
 import { API_BASE_URL, USE_MOCK_API, apiFileUrl } from '@/api/config'
 
-export type UserPresenceStatus = 'Online' | 'Away' | 'Offline'
-
-export const PRESENCE_STORAGE_KEY = 'onboardme_user_presence'
-export const PRESENCE_CHANGE_EVENT = 'onboardme:presence-change'
-
-export function getStoredPresence(fallback: UserPresenceStatus = 'Online'): UserPresenceStatus {
-  if (typeof window === 'undefined') return fallback
-  try {
-    const saved = window.localStorage.getItem(PRESENCE_STORAGE_KEY)
-    if (saved === 'Online' || saved === 'Away' || saved === 'Offline') {
-      return saved
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return fallback
-}
-
-export function setStoredPresence(presence: UserPresenceStatus): void {
-  mockProfileStore = {
-    ...mockProfileStore,
-    presence,
-    isOnline: presence !== 'Offline',
-  }
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(PRESENCE_STORAGE_KEY, presence)
-    } catch {
-      // Ignore storage errors
-    }
-    window.dispatchEvent(
-      new CustomEvent<UserPresenceStatus>(PRESENCE_CHANGE_EVENT, { detail: presence }),
-    )
-  }
-}
+export const DEFAULT_AVATAR_URL = apiFileUrl('/api/files/avatars/default')
 
 export interface UserProfileDto {
   id: number
@@ -43,17 +9,13 @@ export interface UserProfileDto {
   displayName: string
   email: string
   role: 'Member' | 'Moderator' | 'Admin'
-  bio: string
   avatarUrl: string | null
   isOnline: boolean
-  presence: UserPresenceStatus
   createdAtUtc: string
 }
 
 export interface UpdateProfileRequestDto {
-  displayName: string
-  bio: string
-  presence: UserPresenceStatus
+  username: string
 }
 
 export const MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024 // 2 MB
@@ -116,10 +78,8 @@ interface RawProfilePayload {
   displayName?: string
   email: string
   role: UserRole
-  bio?: string
   avatarUrl?: string | null
   isOnline?: boolean
-  presence?: UserPresenceStatus
   createdAtUtc?: string
 }
 
@@ -129,10 +89,8 @@ let mockProfileStore: UserProfileDto = {
   displayName: 'Yaman Alrifai',
   email: 'yaman@onboardme.dev',
   role: 'Admin',
-  bio: 'Frontend architecture & developer documentation tooling for OnBoardme.',
   avatarUrl: null,
   isOnline: true,
-  presence: 'Online',
   createdAtUtc: '2026-10-12T09:15:00.000Z',
 }
 
@@ -157,17 +115,14 @@ function shouldFallbackInDev(response: Response): boolean {
 }
 
 function normalizeProfile(raw: RawProfilePayload): UserProfileDto {
-  const isOnline = raw.isOnline ?? true
   return {
     id: raw.id,
     username: raw.username,
     displayName: raw.displayName?.trim() || raw.username,
     email: raw.email,
     role: formatUserRole(raw.role),
-    bio: raw.bio ?? '',
     avatarUrl: raw.avatarUrl ? apiFileUrl(raw.avatarUrl) : null,
-    isOnline,
-    presence: raw.presence ?? (isOnline ? 'Online' : 'Offline'),
+    isOnline: raw.isOnline ?? false,
     createdAtUtc: raw.createdAtUtc ?? new Date().toISOString(),
   }
 }
@@ -184,7 +139,6 @@ export async function fetchCurrentProfile(
   },
 ): Promise<UserProfileDto> {
   const getLocalFallback = (): UserProfileDto => {
-    const storedPresence = getStoredPresence(mockProfileStore.presence)
     if (sessionFallback && mockProfileStore.email !== sessionFallback.email) {
       mockProfileStore = {
         ...mockProfileStore,
@@ -194,14 +148,7 @@ export async function fetchCurrentProfile(
         email: sessionFallback.email,
         role: sessionFallback.role,
         avatarUrl: sessionFallback.avatarUrl ?? mockProfileStore.avatarUrl,
-        presence: storedPresence,
-        isOnline: storedPresence !== 'Offline',
-      }
-    } else {
-      mockProfileStore = {
-        ...mockProfileStore,
-        presence: storedPresence,
-        isOnline: storedPresence !== 'Offline',
+        isOnline: sessionFallback.isOnline,
       }
     }
     return { ...mockProfileStore }
@@ -241,15 +188,13 @@ export async function fetchCurrentProfile(
 export async function updateProfile(
   dto: UpdateProfileRequestDto,
 ): Promise<UserProfileDto> {
+  const username = dto.username.trim()
   const applyLocalFallback = (): UserProfileDto => {
     mockProfileStore = {
       ...mockProfileStore,
-      displayName: dto.displayName.trim(),
-      bio: dto.bio.trim(),
-      presence: dto.presence,
-      isOnline: dto.presence !== 'Offline',
+      username,
+      displayName: username,
     }
-    setStoredPresence(dto.presence)
     return { ...mockProfileStore }
   }
 
@@ -258,9 +203,7 @@ export async function updateProfile(
     response = await fetch(`${API_BASE_URL}/api/users/me`, {
       method: 'PUT',
       headers: getHeaders(true),
-      body: JSON.stringify({
-        username: dto.displayName.trim(),
-      }),
+      body: JSON.stringify({ username }),
     })
   } catch {
     if (USE_MOCK_API) return applyLocalFallback()
@@ -274,10 +217,10 @@ export async function updateProfile(
       return applyLocalFallback()
     }
     let message = `Failed to update profile (HTTP ${response.status}).`
-    if (contentType.includes('application/json')) {
+    if (contentType.includes('application/json') || contentType.includes('application/problem+json')) {
       try {
-        const body = (await response.json()) as { message?: string }
-        message = body.message ?? message
+        const body = (await response.json()) as { detail?: string; message?: string }
+        message = body.detail ?? body.message ?? message
       } catch {
         // Keep default
       }
@@ -293,7 +236,6 @@ export async function updateProfile(
   const payload = (await response.json()) as RawProfilePayload
   const normalized = normalizeProfile(payload)
   mockProfileStore = normalized
-  setStoredPresence(normalized.presence)
   return normalized
 }
 
@@ -393,9 +335,10 @@ export async function uploadAvatar(
   }
 }
 
-export async function deleteAvatar(): Promise<void> {
+export async function deleteAvatar(): Promise<string | null> {
   const clearLocal = () => {
     mockProfileStore = { ...mockProfileStore, avatarUrl: null }
+    return null
   }
 
   let response: Response
@@ -406,19 +349,18 @@ export async function deleteAvatar(): Promise<void> {
     })
   } catch {
     if (USE_MOCK_API) {
-      clearLocal()
-      return
+      return clearLocal()
     }
     throw new ApiError('Unable to reach the profile API.', 0)
   }
 
   if (!response.ok) {
     if (shouldFallbackInDev(response)) {
-      clearLocal()
-      return
+      return clearLocal()
     }
     throw new ApiError(`Failed to remove avatar (HTTP ${response.status}).`, response.status)
   }
 
   clearLocal()
+  return DEFAULT_AVATAR_URL
 }

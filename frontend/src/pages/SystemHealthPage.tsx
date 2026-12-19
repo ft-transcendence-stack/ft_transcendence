@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import {
   Activity,
   AlertCircle,
@@ -8,12 +8,8 @@ import {
   RefreshCw,
   Server,
 } from 'lucide-react'
-import { ApiError } from '@/api/authApi'
-import {
-  fetchSystemHealth,
-  type HealthStatus,
-  type SystemHealthReport,
-} from '@/api/healthApi'
+import type { HealthStatus } from '@/api/healthApi'
+import type { AppShellOutletContext } from '@/components/layout/AppShell'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -67,74 +63,9 @@ function formatUtcTimestamp(isoDate: string): string {
   return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 }
 
-const AUTO_REFRESH_INTERVAL_MS = 30_000
-
 export function SystemHealthPage() {
-  const [report, setReport] = useState<SystemHealthReport | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-
-  const mountedRef = useRef(true)
-  const inFlightRef = useRef(false)
-
-  const triggerHealthRefresh = useCallback(() => {
-    if (inFlightRef.current) return
-    inFlightRef.current = true
-    setIsLoading(true)
-    setError(null)
-
-    fetchSystemHealth()
-      .then((nextReport) => {
-        if (!mountedRef.current) return
-        setReport(nextReport)
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        if (!mountedRef.current) return
-        const message =
-          err instanceof ApiError ? err.message : 'Unable to fetch system health status.'
-        setError(message)
-      })
-      .finally(() => {
-        inFlightRef.current = false
-        if (mountedRef.current) {
-          setIsLoading(false)
-        }
-      })
-  }, [])
-
-  useEffect(() => {
-    mountedRef.current = true
-    inFlightRef.current = true
-
-    fetchSystemHealth()
-      .then((nextReport) => {
-        if (!mountedRef.current) return
-        setReport(nextReport)
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        if (!mountedRef.current) return
-        const message =
-          err instanceof ApiError ? err.message : 'Unable to fetch system health status.'
-        setError(message)
-      })
-      .finally(() => {
-        inFlightRef.current = false
-        if (mountedRef.current) {
-          setIsLoading(false)
-        }
-      })
-
-    const intervalId = window.setInterval(() => {
-      triggerHealthRefresh()
-    }, AUTO_REFRESH_INTERVAL_MS)
-
-    return () => {
-      mountedRef.current = false
-      window.clearInterval(intervalId)
-    }
-  }, [triggerHealthRefresh])
+  const { systemHealth } = useOutletContext<AppShellOutletContext>()
+  const { report, error, status, isLoading, refresh } = systemHealth
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
@@ -145,11 +76,10 @@ export function SystemHealthPage() {
             <h1 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               System Health
             </h1>
-            {report && <HealthStatusBadge status={report.overallStatus} />}
+            <HealthStatusBadge status={status} />
           </div>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Live readiness diagnostics for the ASP.NET Core API, PostgreSQL database, SignalR hubs,
-            and scheduled backups.
+            Live checks for the ASP.NET Core API and PostgreSQL. These probes do not verify SignalR or backups.
           </p>
         </div>
 
@@ -157,7 +87,7 @@ export function SystemHealthPage() {
           variant="outline"
           size="sm"
           disabled={isLoading}
-          onClick={triggerHealthRefresh}
+          onClick={refresh}
         >
           <RefreshCw className={cn(isLoading && 'animate-spin')} />
           <span>{isLoading ? 'Checking...' : 'Refresh Status'}</span>
@@ -213,7 +143,7 @@ export function SystemHealthPage() {
             variant="outline"
             size="sm"
             disabled={isLoading}
-            onClick={triggerHealthRefresh}
+            onClick={refresh}
           >
             <RefreshCw className={cn(isLoading && 'animate-spin')} />
             Retry

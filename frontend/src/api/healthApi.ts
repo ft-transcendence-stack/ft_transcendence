@@ -21,25 +21,35 @@ export interface SystemHealthReport {
   checks: ServiceHealthCheck[]
 }
 
-let inFlight: Promise<SystemHealthReport> | null = null
+interface HealthPayload {
+  status?: string
+  timestamp?: string
+  version?: string
+  environment?: string
+}
 
 async function check(path: string) {
   const started = performance.now()
-  const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Accept: 'application/json' }, cache: 'no-store' })
-  return { response, latencyMs: Math.round(performance.now() - started) }
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5000),
+  })
+  const payload = response.ok ? (await response.json()) as HealthPayload | null : null
+  return { status: response.status, ok: response.ok, payload, latencyMs: Math.round(performance.now() - started) }
 }
 
-async function executeHealthCheck(): Promise<SystemHealthReport> {
+export async function fetchSystemHealth(): Promise<SystemHealthReport> {
   const [live, ready] = await Promise.allSettled([check('/api/health'), check('/api/health/ready')])
-  if (live.status === 'rejected' || !live.value.response.ok) {
-    throw new ApiError('The API liveness endpoint is unavailable.', live.status === 'fulfilled' ? live.value.response.status : 0)
+  if (live.status === 'rejected' || !live.value.ok) {
+    throw new ApiError('The API liveness endpoint is unavailable.', live.status === 'fulfilled' ? live.value.status : 0)
   }
-  const payload = (await live.value.response.json()) as { status?: string; timestamp?: string; version?: string; environment?: string }
-  if (payload.status !== 'Healthy') throw new ApiError('Unexpected API liveness response.', live.value.response.status)
+  const payload = live.value.payload
+  if (payload?.status !== 'Healthy') throw new ApiError('Unexpected API liveness response.', live.value.status)
   const checkedAtUtc = payload.timestamp ?? new Date().toISOString()
   const readyResponse = ready.status === 'fulfilled' ? ready.value : null
-  const dbStatus = readyResponse?.response.status === 200 ? 'Healthy'
-    : readyResponse?.response.status === 503 ? 'Unhealthy' : 'Unknown'
+  const dbStatus = readyResponse?.ok && readyResponse.payload?.status === 'Healthy' ? 'Healthy'
+    : readyResponse?.status === 503 ? 'Unhealthy' : 'Unknown'
   return {
     overallStatus: dbStatus === 'Healthy' ? 'Healthy' : 'Degraded',
     version: payload.version ?? 'Unknown',
@@ -58,9 +68,4 @@ async function executeHealthCheck(): Promise<SystemHealthReport> {
         detail: 'No backup verification is exposed by the API.' },
     ],
   }
-}
-
-export function fetchSystemHealth(): Promise<SystemHealthReport> {
-  inFlight ??= executeHealthCheck().finally(() => { inFlight = null })
-  return inFlight
 }

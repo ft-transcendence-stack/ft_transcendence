@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
-import { getStoredToken } from '@/api/authApi'
-import { API_BASE_URL } from '@/api/config'
 import {
   fetchNotifications,
   markAllNotificationsRead,
@@ -15,6 +12,7 @@ import {
   emitWorkspaceEvent,
   FRIENDS_CHANGED_EVENT,
 } from '@/lib/events'
+import { createWorkspaceHub } from '@/lib/workspaceHub'
 
 export function useLiveNotifications(enabled = true) {
   const [notifications, setNotifications] = useState<AppNotificationDto[]>([])
@@ -33,13 +31,7 @@ export function useLiveNotifications(enabled = true) {
       }
     }
 
-    const connection = new HubConnectionBuilder()
-      .withUrl(`${API_BASE_URL}/hub/notifications`, {
-        accessTokenFactory: () => getStoredToken() ?? '',
-      })
-      .withAutomaticReconnect()
-      .configureLogging(LogLevel.Warning)
-      .build()
+    const { connection, start } = createWorkspaceHub('/hub/notifications', controller.signal)
 
     connection.on('NotificationReceived', (raw: Parameters<typeof normalizeNotification>[0]) => {
       const item = normalizeNotification(raw)
@@ -80,7 +72,8 @@ export function useLiveNotifications(enabled = true) {
       if (!controller.signal.aborted) setConnectionStatus('reconnecting')
     })
     connection.onreconnected(() => {
-      if (!controller.signal.aborted) setConnectionStatus('connected')
+      if (controller.signal.aborted) return
+      setConnectionStatus('connected')
       void refreshInbox()
       emitWorkspaceEvent(CHAT_UNREAD_CHANGED_EVENT)
       emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
@@ -89,7 +82,7 @@ export function useLiveNotifications(enabled = true) {
     connection.onclose(() => {
       if (!controller.signal.aborted) setConnectionStatus('offline')
     })
-    void connection.start().then(() => {
+    void start().then(() => {
       if (!controller.signal.aborted) setConnectionStatus('connected')
     }).catch(() => {
       if (!controller.signal.aborted) setConnectionStatus('offline')

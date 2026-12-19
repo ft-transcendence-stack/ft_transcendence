@@ -1,7 +1,6 @@
 services:
   db:
     container_name: !reset null
-    ports: !reset []
   backend:
     container_name: !reset null
     environment:
@@ -11,10 +10,10 @@ services:
   proxy:
     container_name: !reset null
     ports: !override
-      - target: 80
+      - target: 443
         host_ip: 127.0.0.1
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health/ready"]
+      test: ["CMD", "curl", "--fail", "--silent", "--cacert", "/etc/nginx/tls/localhost.crt", "https://127.0.0.1/api/health/ready"]
       interval: 3s
       timeout: 3s
       retries: 10

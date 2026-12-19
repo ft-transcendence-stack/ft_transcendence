@@ -62,7 +62,6 @@ function ProtectedAppShell() {
     role: user.role,
     avatarUrl: user.avatarUrl,
     connectionStatus: 'connected',
-    presence: user.isOnline ? 'online' : 'away',
   }
 
   const handleLogout = () => {

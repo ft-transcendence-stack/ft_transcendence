@@ -49,7 +49,15 @@ The API uses PostgreSQL through EF Core. Set `ConnectionStrings__DefaultConnecti
 dotnet ef database update --project backend/src/OnBoardMe.Infrastructure --startup-project backend/src/OnBoardMe.Api
 ```
 
-For a local Compose start, copy `.env.example` to `.env`, supply `POSTGRES_PASSWORD` and `JWT_SECRET_KEY`, and run `docker compose up --build`. The development proxy serves the app at `http://localhost:8088/`, readiness at `/api/health/ready`, and Swagger at `/swagger/`. Set `HOST_HTTP_PORT` in `.env` to change the host port.
+For a local Compose start, copy `.env.example` to `.env`, supply `POSTGRES_PASSWORD` and `JWT_SECRET_KEY`, and run `docker compose up --build -d`. Open [https://localhost](https://localhost). Nginx serves the app, API, Swagger, and SignalR over TLS on port `443`. The frontend, API, and database communicate over the private Docker network.
+
+On first startup, Nginx generates a self-signed certificate for `localhost`, `127.0.0.1`, and `::1`. Compose keeps it and its private key in the `proxy_tls` volume across restarts. Export the public certificate:
+
+```sh
+docker compose cp proxy:/etc/nginx/tls/localhost.crt ./localhost.crt
+```
+
+Trust the exported certificate in your local browser or operating system. On Windows, run `certutil -user -addstore Root localhost.crt` and reopen the browser. For a deployment on another hostname, mount its trusted certificate chain and private key at the paths configured in `nginx/nginx.conf`.
 
 For Vite without Compose, start the API on `http://localhost:8080` (`dotnet run --project backend/src/OnBoardMe.Api -- --urls http://localhost:8080`) and run `npm run dev` in `frontend/`. Leave `VITE_API_BASE_URL` unset to use the same-origin proxy; for a separate API host use its origin, such as `https://api.example.com`. `VITE_BYPASS_AUTH=true` is for the local mock demo only.
 
@@ -77,6 +85,60 @@ For a local API run, use `dotnet run --project backend/src/OnBoardMe.Api -- --pr
 
 `GET /api/health` reports API liveness. `GET /api/health/ready` checks PostgreSQL and returns `503` when the running API cannot connect.
 
+### PostgreSQL backup and recovery
+
+Compose starts a `backup` service that runs `pg_dump` at **02:00 UTC** every day. It verifies that each custom-format archive can be read before publishing it to the separate `pgbackups` volume. After a successful backup, it prunes its archives older than **14 days**. Set `BACKUP_HOUR_UTC`, `BACKUP_MINUTE_UTC`, and `BACKUP_RETENTION_DAYS` in `.env` to change these defaults and recreate the service.
+
+Run or locate a backup from the repository root:
+
+```sh
+docker compose exec -T backup database-backup
+docker compose exec -T backup ls -lt /backups
+docker compose logs --tail 50 backup
+```
+
+Copy a completed archive off the Docker host for host or disk loss. Replace `ARCHIVE.dump` below with the name from the backup log. Create the ignored `.local` directory first if it does not exist:
+
+```sh
+docker compose cp backup:/backups/ARCHIVE.dump .local/ARCHIVE.dump
+```
+
+Backups contain account data and uploaded files. Keep exported copies private, and store the deployment settings from `.env` separately in your secret store. The local backup volume survives container replacement, but `docker compose down --volumes` removes it.
+
+#### Restore drill (does not touch the live database)
+
+1. Start the isolated PostgreSQL service. It has no network connection to the live stack and can only read the backup volume.
+
+   ```sh
+   docker compose --profile recovery up -d --wait restore-db
+   ```
+
+2. Restore into a **new** database. Use a fresh target name for repeated drills. One failed restore rolls back all changes to that target database.
+
+   ```sh
+   docker compose exec -T restore-db sh -ec 'createdb -U "$POSTGRES_USER" onboardme_recovery'
+   docker compose exec -T restore-db sh -ec 'pg_restore -U "$POSTGRES_USER" -d onboardme_recovery --single-transaction --exit-on-error --no-owner --no-privileges /backups/ARCHIVE.dump'
+   ```
+
+   If the original backup volume is gone, use `docker compose cp .local/ARCHIVE.dump restore-db:/tmp/recovery.dump` and substitute `/tmp/recovery.dump` in the restore command.
+
+3. Inspect the restored migrations, users, articles, and attachment contents against what you expect from the backup:
+
+   ```sh
+   docker compose exec restore-db sh -ec 'psql -U "$POSTGRES_USER" -d onboardme_recovery -v ON_ERROR_STOP=1'
+   ```
+
+   ```sql
+   SELECT count(*) FROM "__EFMigrationsHistory";
+   SELECT count(*) FROM users;
+   SELECT count(*) FROM articles;
+   SELECT "OriginalFileName", octet_length("Content") FROM file_attachments;
+   ```
+
+   Stop the drill container with `docker compose --profile recovery stop restore-db`. The automated drill (`npm --prefix frontend run test:database`) creates a scheduled backup in a disposable stack and checks restored user and article data and attachment bytes against known fixtures.
+
+For an actual recovery, restore and verify the archive in a new database on the replacement PostgreSQL instance before pointing the application at it. For this Compose stack, copy the archive into the `db` container, run the same `createdb` and `pg_restore` commands there against a new target database, set `POSTGRES_DB` in `.env` to the verified target, then run `docker compose up -d --wait`. Keep the old database or volume until the recovered deployment is verified.
+
 ### File API
 
 Send multipart form data with a `file` field. Article editors can upload and remove attachments (PNG, JPEG, WebP, PDF, or UTF-8 text, up to 10 MiB). Attachment access inherits article visibility. Only raster images can be previewed inline. `PUT /api/users/me/avatar` replaces the current avatar (PNG, JPEG, or WebP, up to 2 MiB); `DELETE` on the same route restores the default. The API stores validated file bytes and metadata together in PostgreSQL so replacement/deletion is atomic and the existing database backup covers uploaded files.
@@ -95,7 +157,7 @@ Issue a key with an authenticated `POST /api/api-keys` (`name` and optional `rat
 
 ### SignalR contract
 
-Pass the current JWT through the client's `accessTokenFactory`. On reconnect, reload chat history and unread state and rejoin the active article room; subscriptions are connection-specific.
+Pass the current JWT through the client's `accessTokenFactory`. On initial startup, the frontend retries temporary negotiation failures up to three times while the view is still active. Authorization failures stay offline without retrying. On reconnect, reload chat history and unread state and rejoin the active article room; subscriptions are connection-specific.
 
 | Hub | Client calls | Server events |
 |---|---|---|
@@ -122,9 +184,9 @@ For a quick read-only smoke check of the running app, use:
 npm --prefix frontend run test:smoke
 ```
 
-The smoke suite checks the React entry point and a deep link, API readiness, and anonymous access responses. It defaults to `http://localhost:8088`; set `SMOKE_BASE_URL` to check a different deployment.
+The smoke suite checks the React entry point and a deep link, API readiness, and anonymous access responses. It defaults to `https://localhost`; set `SMOKE_BASE_URL` to check a different deployment. For the Compose certificate, set `NODE_EXTRA_CA_CERTS` to the absolute path of the exported `localhost.crt` before running the suite (PowerShell: `$env:NODE_EXTRA_CA_CERTS = (Resolve-Path .\localhost.crt).Path`).
 
-With Docker Desktop or Docker Engine running and Docker Compose 2.24.4 or newer, run the isolated suites:
+With Docker Desktop or Docker Engine running, Docker Compose 2.24.4 or newer, and Node.js 22.19 or newer, run the isolated suites:
 
 ```sh
 npm --prefix frontend run test:environment
@@ -136,10 +198,10 @@ npm --prefix frontend run test:e2e
 On Linux CI, add `--with-deps` to install Chromium's system dependencies. To use an existing Chrome installation instead, set `E2E_BROWSER_CHANNEL=chrome`.
 
 - **Environment:** checks Nginx routing, OpenAPI, auth and file permissions, WebSocket chat and stored history, API key quotas, and database outage recovery.
-- **Database:** checks the applied EF migrations, PostgreSQL uniqueness, foreign keys and cascades, and data persistence after replacing the database container.
+- **Database:** checks migrations, constraints, container replacement, and a scheduled backup and restore into a fresh PostgreSQL database. It also checks that a failed dump does not delete previous backups.
 - **End to end:** drives React in headless Chromium for registration, sign-in, saving and publishing a draft, search, comments, friend requests, chat, and API key creation and revocation.
 
-Each isolated suite uses a fresh PostgreSQL volume, temporary credentials, and an automatically assigned loopback port. It removes its containers and volume on exit without using your local `.env` or development database. The first run can take a few minutes while Docker builds the images.
+Each isolated suite uses a fresh PostgreSQL volume, temporary credentials, and an automatically assigned loopback HTTPS port. It removes its containers and volumes on exit without using your local `.env` or development database. The first run can take a few minutes while Docker builds the images.
 
 ## Repository Structure
 

@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { createComposeStack } from '../environment/compose-stack.mjs'
 
-const stack = createComposeStack()
+const stack = createComposeStack({ backupEveryMinute: true })
 const { compose, register, request } = stack
 before(stack.start, { timeout: 340_000 })
 after(stack.stop)
@@ -77,4 +77,70 @@ test('API writes survive a full database container replacement using the same vo
   assert.equal(sql(`SELECT "Username" FROM users WHERE "Id" = ${account.id};`), 'dbpersistent')
   const profile = await (await request('/api/auth/me', { token: account.token })).json()
   assert.equal(profile.username, 'dbpersistent')
+})
+
+test('a scheduled backup restores users, articles and attachment bytes into isolated PostgreSQL', { timeout: 150_000 }, async () => {
+  compose(['stop', 'backup'])
+  const author = await register('dbrestoreauthor')
+  const article = await (await request('/api/articles', {
+    method: 'POST', status: 201, token: author.token,
+    body: { title: 'Recovery fixture', content: 'Contents restored from backup.', category: 'Testing' },
+  })).json()
+  const content = 'Attachment bytes restored from backup.'
+  const file = new FormData()
+  file.append('file', new Blob([content], { type: 'text/plain' }), 'recovery.txt')
+  await request(`/api/articles/${article.id}/attachments`, {
+    method: 'POST', status: 201, token: author.token, body: file,
+  })
+
+  compose(['--profile', 'recovery', 'up', '-d', '--wait', '--wait-timeout', '30', 'restore-db'], 45_000)
+  compose(['exec', '-T', 'restore-db', 'touch', '/tmp/recovery-fixture-ready'])
+  compose(['start', 'backup'])
+  const archive = compose(['exec', '-T', 'restore-db', 'sh', '-ec', `
+    for attempt in $(seq 1 75); do
+      archive=$(find /backups -maxdepth 1 -name 'onboardme-*.dump' -newer /tmp/recovery-fixture-ready | head -n 1)
+      if [ -n "$archive" ]; then
+        printf '%s\\n' "$archive"
+        exit 0
+      fi
+      sleep 1
+    done
+    echo 'No scheduled backup appeared after creating the recovery fixture.' >&2
+    exit 1
+  `], 85_000)
+  assert.match(archive, /^\/backups\/onboardme-\d{8}T\d{6}Z-[A-Za-z0-9]+\.dump$/)
+
+  compose(['exec', '-T', 'restore-db', 'createdb', '-U', 'postgres', 'onboardme_recovery'])
+  compose(['exec', '-T', 'restore-db', 'pg_restore', '-U', 'postgres', '-d', 'onboardme_recovery',
+    '--single-transaction', '--exit-on-error', '--no-owner', '--no-privileges', archive])
+  const restored = compose([
+    'exec', '-T', 'restore-db', 'psql', '-X', '-U', 'postgres', '-d', 'onboardme_recovery',
+    '--quiet', '--no-align', '--tuples-only', '--set', 'ON_ERROR_STOP=1',
+  ], 30_000, `
+    SELECT u."Username", a."Title", a."Content", f."OriginalFileName", encode(f."Content", 'hex')
+    FROM users u
+    JOIN articles a ON a."AuthorId" = u."Id"
+    JOIN file_attachments f ON f."ArticleId" = a."Id"
+    WHERE u."Id" = ${author.id} AND a."Id" = ${article.id};
+  `)
+  assert.equal(restored, [
+    'dbrestoreauthor', 'Recovery fixture', 'Contents restored from backup.', 'recovery.txt',
+    Buffer.from(content).toString('hex'),
+  ].join('|'))
+})
+
+test('a failed dump preserves archives and retention only prunes old backups after success', () => {
+  const backupExec = ['exec', '-T', 'backup']
+  const expired = '/backups/onboardme-expired-test.dump'
+  const unrelated = '/backups/unrelated-test.dump'
+  compose([...backupExec, 'touch', '-t', '200001010000', expired, unrelated])
+  const before = compose([...backupExec, 'ls', '-A', '/backups'])
+  assert.throws(() => compose([...backupExec, 'env', 'PGDATABASE=nonexistent_backup_test', 'database-backup']),
+    /database "nonexistent_backup_test" does not exist/)
+  assert.equal(compose([...backupExec, 'ls', '-A', '/backups']), before)
+  const output = compose([...backupExec, 'database-backup'])
+  const archive = output.replace(/^Backup saved: /, '')
+  assert.match(archive, /^\/backups\/onboardme-\d{8}T\d{6}Z-[A-Za-z0-9]+\.dump$/)
+  compose([...backupExec, 'pg_restore', '--list', archive])
+  compose([...backupExec, 'sh', '-ec', 'test ! -e "$1" && test -f "$2"', 'sh', expired, unrelated])
 })
