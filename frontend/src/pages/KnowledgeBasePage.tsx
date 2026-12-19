@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useAuth } from '@/context/useAuth'
 import { FOCUS_ARTICLE_SEARCH_EVENT } from '@/lib/events'
 import { cn } from '@/lib/utils'
 
@@ -152,6 +153,8 @@ function ArticleListSkeleton({ rows = 6 }: { rows?: number }) {
 }
 
 export function KnowledgeBasePage() {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'Admin'
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -362,12 +365,14 @@ export function KnowledgeBasePage() {
           </Badge>
         </div>
 
-        <Button size="sm" asChild>
-          <Link to="/articles/new">
-            <Plus />
-            <span>New Article</span>
-          </Link>
-        </Button>
+        {isAdmin && (
+          <Button size="sm" asChild>
+            <Link to="/articles/new">
+              <Plus />
+              <span>New Article</span>
+            </Link>
+          </Button>
+        )}
       </div>
 
       {/* Search & Filter Bar */}
@@ -658,14 +663,14 @@ export function KnowledgeBasePage() {
                   <RotateCcw />
                   Reset filters
                 </Button>
-              ) : (
+              ) : isAdmin ? (
                 <Button size="sm" asChild>
                   <Link to="/articles/new">
                     <Plus />
                     New Article
                   </Link>
                 </Button>
-              )}
+              ) : null}
             </div>
           </div>
         ) : null}

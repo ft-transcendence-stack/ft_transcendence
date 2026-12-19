@@ -421,7 +421,8 @@ export function ArticleReaderPage() {
     )
   }
 
-  const canManageAttachments = isAdmin || (article.status === 'Draft' && article.author.id === currentUserId)
+  const canEditArticle = isAdmin || (article.status === 'Draft' && article.author.id === currentUserId)
+  const canManageAttachments = canEditArticle
 
   const commentsPanelNode = (
     <LiveCommentsPanel
@@ -537,12 +538,14 @@ export function ArticleReaderPage() {
 
             {/* Action Buttons */}
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <Button variant="outline" size="sm" asChild>
-                <Link to={`/articles/${article.id}/edit`}>
-                  <Pencil />
-                  Edit
-                </Link>
-              </Button>
+              {canEditArticle && (
+                <Button variant="outline" size="sm" asChild>
+                  <Link to={`/articles/${article.id}/edit`}>
+                    <Pencil />
+                    Edit
+                  </Link>
+                </Button>
+              )}
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

@@ -1,5 +1,6 @@
 import { ApiError, getStoredToken, parseErrorResponse } from '@/api/authApi'
 import { API_BASE_URL, USE_MOCK_API } from '@/api/config'
+import { CHAT_UNREAD_CHANGED_EVENT, emitWorkspaceEvent } from '@/lib/events'
 import {
   getMockFriendsSnapshot,
   getMockUserById,
@@ -316,9 +317,41 @@ export async function markConversationRead(
     if (shouldFallbackInDev(response)) {
       markLocal()
     }
+    if (response.ok || shouldFallbackInDev(response)) {
+      emitWorkspaceEvent(CHAT_UNREAD_CHANGED_EVENT)
+    }
   } catch {
     if (USE_MOCK_API) {
       markLocal()
+      emitWorkspaceEvent(CHAT_UNREAD_CHANGED_EVENT)
     }
   }
+}
+
+export async function fetchUnreadChatCount(signal?: AbortSignal): Promise<number> {
+  if (!getStoredToken() && !USE_MOCK_API) {
+    return 0
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/chat/unread-count`, {
+      method: 'GET',
+      headers: getHeaders(),
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    return 0
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!response.ok || !contentType.includes('application/json')) {
+    return 0
+  }
+
+  const payload = (await response.json()) as { unreadCount?: number }
+  return typeof payload.unreadCount === 'number' && payload.unreadCount > 0
+    ? payload.unreadCount
+    : 0
 }

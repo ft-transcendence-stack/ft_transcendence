@@ -45,7 +45,11 @@ import {
 } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
-import { getCategoryLabel } from '@/api/articlesApi'
+import { Skeleton } from '@/components/ui/skeleton'
+import { fetchSidebarCategories, getCategoryLabel } from '@/api/articlesApi'
+import { formatUserRole } from '@/api/authApi'
+import { fetchUnreadChatCount } from '@/api/chatApi'
+import { fetchIncomingFriendRequestCount } from '@/api/friendsApi'
 import {
   getStoredPresence,
   PRESENCE_CHANGE_EVENT,
@@ -53,7 +57,12 @@ import {
   type UserPresenceStatus,
 } from '@/api/profileApi'
 import { useLiveNotifications } from '@/hooks/useLiveNotifications'
-import { FOCUS_ARTICLE_SEARCH_EVENT } from '@/lib/events'
+import {
+  ARTICLES_CHANGED_EVENT,
+  CHAT_UNREAD_CHANGED_EVENT,
+  FOCUS_ARTICLE_SEARCH_EVENT,
+  FRIENDS_CHANGED_EVENT,
+} from '@/lib/events'
 import {
   applyTheme,
   getStoredTheme,
@@ -101,15 +110,6 @@ export interface AppShellProps {
   onLogout?: () => void
 }
 
-const primaryNavigation = [
-  { label: 'Knowledge Base', to: '/articles', icon: BookOpen },
-  { label: 'Direct Chat', to: '/chat', icon: MessageSquare, count: '2' },
-  { label: 'Friends', to: '/friends', icon: Users, count: '3' },
-  { label: 'Import / Export', to: '/import-export', icon: ArrowLeftRight },
-  { label: 'Public API Keys', to: '/api-keys', icon: KeyRound },
-  { label: 'System Health', to: '/health', icon: Activity, status: true },
-] as const
-
 const notificationIcons = {
   create: FilePlus2,
   update: PencilLine,
@@ -130,9 +130,27 @@ function formatNotificationTimestamp(isoDate: string): string {
   return `${Math.floor(hours / 24)}d ago`
 }
 
-function deriveBreadcrumbs(pathname: string, activeCategory: string | null): string[] {
+function findCategoryLabel(categories: CategoryItem[], categoryId: string): string | null {
+  for (const cat of categories) {
+    if (cat.id === categoryId) return cat.label
+    if (cat.children) {
+      for (const child of cat.children) {
+        if (child.id === categoryId) return child.label
+      }
+    }
+  }
+  return null
+}
+
+function deriveBreadcrumbs(
+  pathname: string,
+  activeCategory: string | null,
+  categories: CategoryItem[],
+): string[] {
   if (pathname === '/articles') {
-    return activeCategory ? ['Knowledge Base', getCategoryLabel(activeCategory)] : ['Knowledge Base']
+    if (!activeCategory) return ['Knowledge Base']
+    const label = findCategoryLabel(categories, activeCategory) ?? getCategoryLabel(activeCategory)
+    return ['Knowledge Base', label]
   }
   if (pathname === '/articles/new') return ['Knowledge Base', 'New Article']
   if (pathname.startsWith('/articles/')) {
@@ -153,13 +171,15 @@ function deriveBreadcrumbs(pathname: string, activeCategory: string | null): str
 }
 
 function getInitials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .map((part) => part[0] ?? '')
-    .join('')
-    .toUpperCase()
-    .slice(0, 2) || 'U'
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .map((part) => part[0] ?? '')
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'U'
+  )
 }
 
 function PresenceIndicator({ status }: { status: UserPresenceStatus }) {
@@ -208,14 +228,16 @@ function ConnectionIndicator({ status }: { status: UserSession['connectionStatus
 
 function CategoryTree({
   categories,
+  isLoading,
   activeCategory,
   onSelectCategory,
 }: {
   categories: CategoryItem[]
+  isLoading: boolean
   activeCategory: string | null
   onSelectCategory: (categoryId: string) => void
 }) {
-  const [openCategories, setOpenCategories] = useState<string[]>(['architecture', 'setup'])
+  const [openCategories, setOpenCategories] = useState<string[]>([])
 
   const toggleExpanded = (categoryId: string) => {
     setOpenCategories((current) =>
@@ -230,83 +252,99 @@ function CategoryTree({
       <p className="px-2 pt-4 pb-2 font-mono text-[11px] uppercase tracking-wider text-zinc-500">
         Categories
       </p>
-      {categories.map((category) => {
-        const isOpen = openCategories.includes(category.id)
-        const hasChildren = Boolean(category.children?.length)
-        const isActive = activeCategory === category.id
+      {isLoading && categories.length === 0 ? (
+        <div aria-label="Loading categories" className="space-y-1.5 px-2 py-1">
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-5 w-4/5" />
+          <Skeleton className="h-5 w-3/4" />
+        </div>
+      ) : categories.length === 0 ? (
+        <p className="px-2 py-1.5 text-xs text-zinc-400 dark:text-zinc-500">
+          No categories yet
+        </p>
+      ) : (
+        categories.map((category) => {
+          const isOpen = openCategories.includes(category.id)
+          const hasChildren = Boolean(category.children?.length)
+          const isActive = activeCategory === category.id
 
-        return (
-          <div key={category.id}>
-            <div
-              className={cn(
-                'flex h-8 w-full items-center rounded-md transition-colors',
-                isActive
-                  ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50'
-                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
-              )}
-            >
-              {hasChildren ? (
-                <button
-                  type="button"
-                  onClick={() => toggleExpanded(category.id)}
-                  aria-expanded={isOpen}
-                  aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${category.label}`}
-                  className="flex h-8 w-6 shrink-0 cursor-pointer items-center justify-center pl-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                >
-                  {isOpen ? (
-                    <ChevronDown className="size-3.5 shrink-0" />
-                  ) : (
-                    <ChevronRight className="size-3.5 shrink-0" />
-                  )}
-                </button>
-              ) : (
-                <span className="flex h-8 w-6 shrink-0 items-center justify-center pl-1 text-zinc-400">
-                  <ChevronRight className="size-3.5 shrink-0" />
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => onSelectCategory(category.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pr-2 text-left text-sm"
+          return (
+            <div key={category.id}>
+              <div
+                className={cn(
+                  'flex h-8 w-full items-center rounded-md transition-colors',
+                  isActive
+                    ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
+                )}
               >
-                <span className="min-w-0 flex-1 truncate">{category.label}</span>
-                <span className="font-mono text-xs text-zinc-400">{category.articleCount}</span>
-              </button>
-            </div>
-            {isOpen &&
-              category.children?.map((child) => {
-                const isChildActive = activeCategory === child.id
-                return (
+                {hasChildren ? (
                   <button
                     type="button"
-                    key={child.id}
-                    onClick={() => onSelectCategory(child.id)}
-                    aria-current={isChildActive ? 'page' : undefined}
-                    className={cn(
-                      'flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-md pr-2 pl-8 text-left text-[13px] transition-colors',
-                      isChildActive
-                        ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50'
-                        : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
-                    )}
+                    onClick={() => toggleExpanded(category.id)}
+                    aria-expanded={isOpen}
+                    aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${category.label}`}
+                    className="flex h-8 w-6 shrink-0 cursor-pointer items-center justify-center pl-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
                   >
-                    <span className="truncate">{child.label}</span>
-                    <span className="font-mono text-[11px] text-zinc-400">
-                      {child.articleCount}
-                    </span>
+                    {isOpen ? (
+                      <ChevronDown className="size-3.5 shrink-0" />
+                    ) : (
+                      <ChevronRight className="size-3.5 shrink-0" />
+                    )}
                   </button>
-                )
-              })}
-          </div>
-        )
-      })}
+                ) : (
+                  <span className="flex h-8 w-6 shrink-0 items-center justify-center pl-1 text-zinc-400">
+                    <ChevronRight className="size-3.5 shrink-0" />
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory(category.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pr-2 text-left text-sm"
+                >
+                  <span className="min-w-0 flex-1 truncate">{category.label}</span>
+                  <span className="font-mono text-xs text-zinc-400">{category.articleCount}</span>
+                </button>
+              </div>
+              {isOpen &&
+                category.children?.map((child) => {
+                  const isChildActive = activeCategory === child.id
+                  return (
+                    <button
+                      type="button"
+                      key={child.id}
+                      onClick={() => onSelectCategory(child.id)}
+                      aria-current={isChildActive ? 'page' : undefined}
+                      className={cn(
+                        'flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-md pr-2 pl-8 text-left text-[13px] transition-colors',
+                        isChildActive
+                          ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50'
+                          : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
+                      )}
+                    >
+                      <span className="truncate">{child.label}</span>
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        {child.articleCount}
+                      </span>
+                    </button>
+                  )
+                })}
+            </div>
+          )
+        })
+      )}
     </div>
   )
 }
 
 function SidebarContents({
   user,
+  isAdmin,
   categories,
+  isLoadingCategories,
+  unreadChatCount,
+  pendingFriendRequestsCount,
   pathname,
   activeCategory,
   onSelectLink,
@@ -314,7 +352,11 @@ function SidebarContents({
   onLogout,
 }: {
   user: UserSession
+  isAdmin: boolean
   categories: CategoryItem[]
+  isLoadingCategories: boolean
+  unreadChatCount: number
+  pendingFriendRequestsCount: number
   pathname: string
   activeCategory: string | null
   onSelectLink: (path: string) => void
@@ -360,13 +402,45 @@ function SidebarContents({
     applyTheme(nextTheme)
   }
 
+  const navigationItems = useMemo(
+    () => [
+      { label: 'Knowledge Base', to: '/articles', icon: BookOpen },
+      {
+        label: 'Direct Chat',
+        to: '/chat',
+        icon: MessageSquare,
+        count: unreadChatCount > 0 ? unreadChatCount : undefined,
+        badgeTitle:
+          unreadChatCount > 0
+            ? `${unreadChatCount} unread ${unreadChatCount === 1 ? 'message' : 'messages'}`
+            : undefined,
+      },
+      {
+        label: 'Friends',
+        to: '/friends',
+        icon: Users,
+        count: pendingFriendRequestsCount > 0 ? pendingFriendRequestsCount : undefined,
+        badgeTitle:
+          pendingFriendRequestsCount > 0
+            ? `${pendingFriendRequestsCount} pending friend ${pendingFriendRequestsCount === 1 ? 'request' : 'requests'}`
+            : undefined,
+      },
+      ...(isAdmin
+        ? [{ label: 'Import / Export', to: '/import-export', icon: ArrowLeftRight }]
+        : []),
+      { label: 'Public API Keys', to: '/api-keys', icon: KeyRound },
+      { label: 'System Health', to: '/health', icon: Activity, status: true },
+    ],
+    [isAdmin, pendingFriendRequestsCount, unreadChatCount],
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200 px-4 dark:border-zinc-800">
         <Link
           to="/articles"
           onClick={() => onSelectLink('/articles')}
-          className="flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
+          className="flex items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
         >
           <span className="flex size-6 items-center justify-center rounded-sm border border-zinc-300 dark:border-zinc-700">
             <span className="size-2.5 rotate-45 border border-zinc-700 dark:border-zinc-300" />
@@ -383,7 +457,7 @@ function SidebarContents({
 
       <ScrollArea className="min-h-0 flex-1 px-2 py-3">
         <nav aria-label="Primary navigation" className="flex flex-col gap-0.5">
-          {primaryNavigation.map((item) => {
+          {navigationItems.map((item) => {
             const Icon = item.icon
             const isActive =
               item.to === '/articles'
@@ -405,8 +479,13 @@ function SidebarContents({
               >
                 <Icon className="size-4 shrink-0" />
                 <span className="flex-1 truncate">{item.label}</span>
-                {'count' in item && item.count && (
-                  <span className="font-mono text-[11px] text-zinc-400">{item.count}</span>
+                {'count' in item && typeof item.count === 'number' && item.count > 0 && (
+                  <span
+                    title={item.badgeTitle}
+                    className="font-mono text-[11px] text-zinc-400"
+                  >
+                    {item.count > 99 ? '99+' : item.count}
+                  </span>
                 )}
                 {'status' in item && item.status && (
                   <span className="size-1.5 rounded-full bg-emerald-500" aria-label="Operational" />
@@ -418,6 +497,7 @@ function SidebarContents({
         <Separator className="my-3 bg-zinc-200 dark:bg-zinc-800" />
         <CategoryTree
           categories={categories}
+          isLoading={isLoadingCategories}
           activeCategory={activeCategory}
           onSelectCategory={onSelectCategory}
         />
@@ -455,7 +535,7 @@ function SidebarContents({
             <DropdownMenuLabel className="flex items-center justify-between gap-2 text-zinc-600 dark:text-zinc-400">
               <span className="truncate">{user.displayName}</span>
               <Badge variant="secondary" className="h-5 rounded-sm px-1.5 font-mono text-[10px]">
-                {user.role}
+                {formatUserRole(user.role)}
               </Badge>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
@@ -590,10 +670,19 @@ function NotificationCenter({
   )
 }
 
+const DEFAULT_USER: UserSession = {
+  id: '0',
+  displayName: 'User',
+  email: '',
+  role: 'Member',
+  connectionStatus: 'offline',
+  presence: 'offline',
+}
+
 export function AppShell({
   children,
-  user = DEFAULT_MOCK_DATA.user,
-  categories = DEFAULT_MOCK_DATA.categories,
+  user = DEFAULT_USER,
+  categories: providedCategories,
   notifications: providedNotifications,
   breadcrumbs,
   onCreateArticle,
@@ -607,6 +696,79 @@ export function AppShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   const liveNotifications = useLiveNotifications(!providedNotifications)
+
+  const [liveCategoriesState, setLiveCategoriesState] = useState<{
+    loadedForUser: string | null
+    items: CategoryItem[]
+  }>({
+    loadedForUser: null,
+    items: [],
+  })
+  const [unreadChatCount, setUnreadChatCount] = useState(0)
+  const [pendingFriendRequestsCount, setPendingFriendRequestsCount] = useState(0)
+
+  // Live sidebar categories & article counts from the backend API
+  useEffect(() => {
+    if (providedCategories) return
+
+    const controller = new AbortController()
+    const loadCategories = () => {
+      void fetchSidebarCategories(controller.signal)
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setLiveCategoriesState({ loadedForUser: user.id, items })
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setLiveCategoriesState({ loadedForUser: user.id, items: [] })
+          }
+        })
+    }
+
+    loadCategories()
+    window.addEventListener(ARTICLES_CHANGED_EVENT, loadCategories)
+    return () => {
+      controller.abort()
+      window.removeEventListener(ARTICLES_CHANGED_EVENT, loadCategories)
+    }
+  }, [providedCategories, user.id])
+
+  // Live Direct Chat unread count & Friends incoming pending request count
+  useEffect(() => {
+    const controller = new AbortController()
+
+    const loadChatCount = () => {
+      void fetchUnreadChatCount(controller.signal)
+        .then((count) => {
+          if (!controller.signal.aborted) setUnreadChatCount(count)
+        })
+        .catch(() => undefined)
+    }
+
+    const loadFriendRequestsCount = () => {
+      void fetchIncomingFriendRequestCount(controller.signal)
+        .then((count) => {
+          if (!controller.signal.aborted) setPendingFriendRequestsCount(count)
+        })
+        .catch(() => undefined)
+    }
+
+    loadChatCount()
+    loadFriendRequestsCount()
+
+    window.addEventListener(CHAT_UNREAD_CHANGED_EVENT, loadChatCount)
+    window.addEventListener(FRIENDS_CHANGED_EVENT, loadFriendRequestsCount)
+    return () => {
+      controller.abort()
+      window.removeEventListener(CHAT_UNREAD_CHANGED_EVENT, loadChatCount)
+      window.removeEventListener(FRIENDS_CHANGED_EVENT, loadFriendRequestsCount)
+    }
+  }, [user.id])
+
+  const resolvedCategories = providedCategories ?? liveCategoriesState.items
+  const isLoadingCategories =
+    !providedCategories && liveCategoriesState.loadedForUser !== user.id
 
   const resolvedNotifications = useMemo<NotificationItem[]>(() => {
     if (providedNotifications) return providedNotifications
@@ -628,6 +790,8 @@ export function AppShell({
       connectionStatus: liveNotifications.connectionStatus,
     }
   }, [liveNotifications.connectionStatus, providedNotifications, user])
+
+  const isAdmin = formatUserRole(effectiveUser.role) === 'Admin'
 
   const handleMarkNotificationsRead = () => {
     if (onMarkNotificationsRead) {
@@ -656,8 +820,8 @@ export function AppShell({
     location.pathname === '/articles' ? searchParams.get('category') : null
 
   const resolvedBreadcrumbs = useMemo(
-    () => breadcrumbs ?? deriveBreadcrumbs(location.pathname, activeCategory),
-    [breadcrumbs, location.pathname, activeCategory],
+    () => breadcrumbs ?? deriveBreadcrumbs(location.pathname, activeCategory, resolvedCategories),
+    [breadcrumbs, location.pathname, activeCategory, resolvedCategories],
   )
 
   const handleFocusSearch = useCallback(() => {
@@ -700,6 +864,7 @@ export function AppShell({
   }
 
   const handleCreateArticle = () => {
+    if (!isAdmin) return
     if (onCreateArticle) {
       onCreateArticle()
     } else {
@@ -709,7 +874,11 @@ export function AppShell({
 
   const sidebarProps = {
     user: effectiveUser,
-    categories,
+    isAdmin,
+    categories: resolvedCategories,
+    isLoadingCategories,
+    unreadChatCount,
+    pendingFriendRequestsCount,
     pathname: location.pathname,
     activeCategory,
     onSelectLink: handleSelectLink,
@@ -804,10 +973,12 @@ export function AppShell({
             >
               <Search />
             </Button>
-            <Button size="sm" className="gap-1.5" onClick={handleCreateArticle}>
-              <FilePlus2 />
-              <span className="hidden sm:inline">New Article</span>
-            </Button>
+            {isAdmin && (
+              <Button size="sm" className="gap-1.5" onClick={handleCreateArticle}>
+                <FilePlus2 />
+                <span className="hidden sm:inline">New Article</span>
+              </Button>
+            )}
             <NotificationCenter
               notifications={resolvedNotifications}
               onMarkNotificationsRead={handleMarkNotificationsRead}
@@ -836,54 +1007,4 @@ export function AppShell({
       </div>
     </div>
   )
-}
-
-const DEFAULT_MOCK_DATA = {
-  user: {
-    id: 'usr_01',
-    displayName: 'Alex Morgan',
-    email: 'alex@onboardme.dev',
-    role: 'Admin',
-    connectionStatus: 'connected',
-    presence: 'online',
-  } satisfies UserSession,
-  categories: [
-    {
-      id: 'architecture',
-      label: 'Architecture',
-      articleCount: 12,
-      children: [{ id: 'system-overview', label: 'System Overview', articleCount: 4 }],
-    },
-    {
-      id: 'setup',
-      label: 'Setup & DevOps',
-      articleCount: 8,
-      children: [{ id: 'docker-compose', label: 'Docker Compose', articleCount: 3 }],
-    },
-    { id: 'backend', label: 'Backend API', articleCount: 15 },
-    { id: 'frontend', label: 'Frontend', articleCount: 9 },
-  ] satisfies CategoryItem[],
-  notifications: [
-    {
-      id: 'n1',
-      type: 'update',
-      message: "Sara updated 'PostgreSQL Backup Guide'",
-      timestamp: '4m ago',
-      read: false,
-    },
-    {
-      id: 'n2',
-      type: 'comment',
-      message: "Omar commented on 'SignalR Auth Flow'",
-      timestamp: '18m ago',
-      read: false,
-    },
-    {
-      id: 'n3',
-      type: 'friend-request',
-      message: 'New friend request from Tariq',
-      timestamp: '1h ago',
-      read: false,
-    },
-  ] satisfies NotificationItem[],
 }

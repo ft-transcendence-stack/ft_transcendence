@@ -1,6 +1,7 @@
 import { fetchCategoriesAndTags, type ArticleStatus } from '@/api/articlesApi'
 import { ApiError, getStoredToken, parseErrorResponse } from '@/api/authApi'
 import { API_BASE_URL } from '@/api/config'
+import { ARTICLES_CHANGED_EVENT, emitWorkspaceEvent } from '@/lib/events'
 
 export type ExportFormat = 'json' | 'csv'
 export type ExportScope = 'articles' | 'categories-tags'
@@ -436,5 +437,7 @@ export async function submitBulkImport(rows: ParsedImportRow[]): Promise<ImportR
     method: 'POST', headers: getAuthHeaders(), body: form,
   })
   if (!response.ok) throw await parseErrorResponse(response)
-  return (await response.json()) as ImportResultDto
+  const result = (await response.json()) as ImportResultDto
+  emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+  return result
 }

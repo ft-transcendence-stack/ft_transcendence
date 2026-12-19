@@ -1,6 +1,18 @@
 import { API_BASE_URL } from '@/api/config'
 
-export type UserRole = 1 | 2 | 3 | 'Member' | 'Moderator' | 'Admin'
+export type UserRole =
+  | 1
+  | 2
+  | 3
+  | '1'
+  | '2'
+  | '3'
+  | 'Member'
+  | 'Moderator'
+  | 'Admin'
+  | 'User'
+  | number
+  | string
 
 export interface LoginRequestDto {
   email: string
@@ -55,9 +67,14 @@ export class ApiError extends Error {
   }
 }
 
-export function formatUserRole(role: UserRole): 'Member' | 'Moderator' | 'Admin' {
-  if (role === 3 || role === 'Admin') return 'Admin'
-  if (role === 2 || role === 'Moderator') return 'Moderator'
+export function formatUserRole(role: UserRole | null | undefined): 'Member' | 'Moderator' | 'Admin' {
+  if (role === 3 || role === '3') return 'Admin'
+  if (role === 2 || role === '2') return 'Moderator'
+  if (typeof role === 'string') {
+    const normalized = role.trim().toLowerCase()
+    if (normalized === 'admin' || normalized === 'administrator') return 'Admin'
+    if (normalized === 'moderator') return 'Moderator'
+  }
   return 'Member'
 }
 
