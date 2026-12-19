@@ -127,7 +127,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const updateUser = useCallback((patch: Partial<AuthUser>) => {
-    setUser((current) => (current ? { ...current, ...patch } : current))
+    setUser((current) => {
+      if (!current) return current
+      return {
+        ...current,
+        ...patch,
+        role: patch.role !== undefined ? formatUserRole(patch.role) : current.role,
+      }
+    })
   }, [])
 
   const value = useMemo<AuthContextValue>(

@@ -1,5 +1,6 @@
 import { ApiError, formatUserRole, getStoredToken, parseErrorResponse, type UserRole } from '@/api/authApi'
 import { API_BASE_URL, USE_MOCK_API, apiFileUrl } from '@/api/config'
+import { emitWorkspaceEvent, FRIENDS_CHANGED_EVENT } from '@/lib/events'
 
 export type FriendshipStatus = 'Pending' | 'Accepted' | 'Declined' | 'Blocked'
 
@@ -366,14 +367,24 @@ export async function sendFriendRequest(addresseeId: number): Promise<FriendRequ
 
   const contentType = response.headers.get('content-type') ?? ''
   if (!response.ok) {
-    if (shouldFallbackInDev(response)) return createLocalMock()
+    if (shouldFallbackInDev(response)) {
+      const created = createLocalMock()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+      return created
+    }
     throw await parseErrorResponse(response)
   }
   if (!contentType.includes('application/json')) {
-    if (USE_MOCK_API) return createLocalMock()
+    if (USE_MOCK_API) {
+      const created = createLocalMock()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+      return created
+    }
     throw new ApiError('Unexpected response format.', response.status)
   }
-  return mapRequest(await response.json(), 'outgoing')
+  const created = mapRequest(await response.json(), 'outgoing')
+  emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+  return created
 }
 
 export async function acceptFriendRequest(requestId: number): Promise<FriendUserDto | null> {
@@ -392,15 +403,25 @@ export async function acceptFriendRequest(requestId: number): Promise<FriendUser
       headers: getHeaders(),
     })
   } catch {
-    if (USE_MOCK_API) return acceptLocalMock()
+    if (USE_MOCK_API) {
+      const accepted = acceptLocalMock()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+      return accepted
+    }
     throw new ApiError('Unable to reach the friends API.', 0)
   }
 
   if (!response.ok) {
-    if (shouldFallbackInDev(response)) return acceptLocalMock()
+    if (shouldFallbackInDev(response)) {
+      const accepted = acceptLocalMock()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+      return accepted
+    }
     throw new ApiError(`Failed to accept friend request (HTTP ${response.status}).`, response.status)
   }
-  return mapFriend(await response.json())
+  const accepted = mapFriend(await response.json())
+  emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+  return accepted
 }
 
 export async function declineOrCancelFriendRequest(requestId: number, direction: FriendRequestDto['direction']): Promise<void> {
@@ -418,6 +439,7 @@ export async function declineOrCancelFriendRequest(requestId: number, direction:
   } catch {
     if (USE_MOCK_API) {
       removeLocal()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
       return
     }
     throw new ApiError('Unable to reach the friends API.', 0)
@@ -426,11 +448,13 @@ export async function declineOrCancelFriendRequest(requestId: number, direction:
   if (!response.ok) {
     if (shouldFallbackInDev(response)) {
       removeLocal()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
       return
     }
     throw new ApiError(`Failed to update friend request (HTTP ${response.status}).`, response.status)
   }
   removeLocal()
+  emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
 }
 
 export async function removeFriend(friendUserId: number): Promise<void> {
@@ -447,6 +471,7 @@ export async function removeFriend(friendUserId: number): Promise<void> {
   } catch {
     if (USE_MOCK_API) {
       removeLocal()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
       return
     }
     throw new ApiError('Unable to reach the friends API.', 0)
@@ -455,9 +480,37 @@ export async function removeFriend(friendUserId: number): Promise<void> {
   if (!response.ok) {
     if (shouldFallbackInDev(response)) {
       removeLocal()
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
       return
     }
     throw new ApiError(`Failed to remove friend (HTTP ${response.status}).`, response.status)
   }
   removeLocal()
+  emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+}
+
+export async function fetchIncomingFriendRequestCount(signal?: AbortSignal): Promise<number> {
+  if (!getStoredToken() && !USE_MOCK_API) {
+    return 0
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/friends/requests`, {
+      method: 'GET',
+      headers: getHeaders(),
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    return 0
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!response.ok || !contentType.includes('application/json')) {
+    return 0
+  }
+
+  const payload = (await response.json()) as { incoming?: BackendFriendRequest[] }
+  return Array.isArray(payload.incoming) ? payload.incoming.length : 0
 }

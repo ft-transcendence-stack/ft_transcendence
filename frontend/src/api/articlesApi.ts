@@ -1,5 +1,6 @@
 import { ApiError, getStoredToken, parseErrorResponse } from '@/api/authApi'
 import { API_BASE_URL, USE_MOCK_API, apiFileUrl } from '@/api/config'
+import { ARTICLES_CHANGED_EVENT, emitWorkspaceEvent } from '@/lib/events'
 
 export type ArticleStatus = 'Draft' | 'Published' | 'Archived'
 
@@ -69,6 +70,13 @@ export interface UpdateArticleRequestDto {
   excerpt?: string
   tags?: string[]
   status?: ArticleStatus
+}
+
+export interface SidebarCategoryDto {
+  id: string
+  label: string
+  articleCount: number
+  children?: SidebarCategoryDto[]
 }
 
 export interface CategoriesAndTagsResponse {
@@ -933,6 +941,7 @@ export async function deleteArticle(id: number): Promise<void> {
   const removeLocalMock = () => {
     mockDeletedArticleIds.add(id)
     mockCustomArticles.delete(id)
+    emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
   }
 
   let response: Response
@@ -996,6 +1005,7 @@ function upsertMockArticle(
 
   mockDeletedArticleIds.delete(id)
   mockCustomArticles.set(id, updated)
+  emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
   return updated
 }
 
@@ -1060,6 +1070,7 @@ export async function createArticle(
 
   const payload = (await response.json()) as ExtendedBackendArticleDetailDto
   const mapped = mapBackendArticleDetail(payload)
+  emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
   return {
     ...mapped,
     excerpt: dto.excerpt?.trim() || mapped.excerpt,
@@ -1115,6 +1126,7 @@ export async function updateArticle(
 
   const payload = (await response.json()) as ExtendedBackendArticleDetailDto
   const mapped = mapBackendArticleDetail(payload)
+  emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
   return {
     ...mapped,
     excerpt: dto.excerpt?.trim() || mapped.excerpt,
@@ -1170,12 +1182,17 @@ async function transitionArticleStatus(
   if (response.status === 204 || !contentType.includes('application/json')) {
     const existing = buildMockArticleDetail(id)
     if (existing) {
-      return applyLocalMock()
+      const updated = applyLocalMock()
+      emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+      return updated
     }
-    return fetchArticleById(id)
+    const fetched = await fetchArticleById(id)
+    emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+    return fetched
   }
 
   const payload = (await response.json()) as ExtendedBackendArticleDetailDto
+  emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
   return {
     ...mapBackendArticleDetail(payload),
     status: targetStatus,
@@ -1232,7 +1249,7 @@ export async function fetchCategoriesAndTags(
         name?: string
         label?: string
       }>
-      if (Array.isArray(rawCats) && rawCats.length > 0) {
+      if (Array.isArray(rawCats)) {
         categories = rawCats.map((cat) => ({
           id: String(cat.id ?? cat.slug ?? slugify(cat.name ?? cat.label ?? 'general')),
           label: cat.name ?? cat.label ?? String(cat.id ?? 'General'),
@@ -1243,7 +1260,7 @@ export async function fetchCategoriesAndTags(
     let tags = USE_MOCK_API ? fallbackTags : []
     if (tagRes.ok && (tagRes.headers.get('content-type') ?? '').includes('application/json')) {
       const rawTags = (await tagRes.json()) as Array<string | { name?: string; slug?: string }>
-      if (Array.isArray(rawTags) && rawTags.length > 0) {
+      if (Array.isArray(rawTags)) {
         tags = rawTags
           .map((tag) => (typeof tag === 'string' ? tag : (tag.slug ?? tag.name ?? '')))
           .filter(Boolean)
@@ -1257,6 +1274,99 @@ export async function fetchCategoriesAndTags(
     }
     if (USE_MOCK_API) return { categories: fallbackCategories, tags: fallbackTags }
     throw error
+  }
+}
+
+export async function fetchSidebarCategories(
+  signal?: AbortSignal,
+): Promise<SidebarCategoryDto[]> {
+  try {
+    const [catRes, articlesRes] = await Promise.all([
+      fetch(`${API_BASE_URL}/api/categories`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        signal,
+      }),
+      fetch(`${API_BASE_URL}/api/articles?status=Published`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        signal,
+      }).catch(() => null),
+    ])
+
+    if (!catRes.ok || !(catRes.headers.get('content-type') ?? '').includes('application/json')) {
+      return []
+    }
+
+    const rawCats = (await catRes.json()) as Array<{
+      id?: string | number
+      slug?: string
+      name?: string
+      label?: string
+      articleCount?: number
+    }>
+
+    if (!Array.isArray(rawCats)) {
+      return []
+    }
+
+    const categories: SidebarCategoryDto[] = []
+    const knownLabels = new Set<string>()
+
+    for (const cat of rawCats) {
+      const label = (cat.name ?? cat.label ?? '').trim()
+      if (!label) continue
+      const id = String(cat.id ?? cat.slug ?? slugify(label))
+      const articleCount =
+        typeof cat.articleCount === 'number' && cat.articleCount >= 0 ? cat.articleCount : 0
+      categories.push({ id, label, articleCount })
+      knownLabels.add(label.toLowerCase())
+    }
+
+    if (
+      articlesRes &&
+      articlesRes.ok &&
+      (articlesRes.headers.get('content-type') ?? '').includes('application/json')
+    ) {
+      const rawArticles = (await articlesRes.json()) as Array<{
+        category?: string
+        categoryId?: number | null
+        status?: ArticleStatus | number
+      }>
+      if (Array.isArray(rawArticles)) {
+        const unlinkedCounts = new Map<string, { label: string; count: number }>()
+        for (const article of rawArticles) {
+          if (normalizeStatus(article.status) !== 'Published') continue
+          if (article.categoryId !== null && article.categoryId !== undefined) continue
+          const rawLabel = (article.category ?? '').trim()
+          if (!rawLabel) continue
+          const key = rawLabel.toLowerCase()
+          if (knownLabels.has(key)) continue
+          const existing = unlinkedCounts.get(key)
+          if (existing) {
+            existing.count += 1
+          } else {
+            unlinkedCounts.set(key, { label: rawLabel, count: 1 })
+          }
+        }
+
+        const extra = Array.from(unlinkedCounts.values())
+          .sort((a, b) => a.label.localeCompare(b.label))
+          .map((item) => ({
+            id: item.label,
+            label: item.label,
+            articleCount: item.count,
+          }))
+        categories.push(...extra)
+      }
+    }
+
+    return categories
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error
+    }
+    return []
   }
 }
 

@@ -52,7 +52,7 @@ function validateRegister(
     errors.email = 'Email address is too long.'
   }
 
-  if (!password) {
+  if (!password || !password.trim()) {
     errors.password = 'Password is required.'
   } else if (password.length < 12) {
     errors.password = 'Password must be at least 12 characters long.'
@@ -102,6 +102,18 @@ export function RegisterPage() {
       navigate('/articles', { replace: true })
     } catch (error) {
       if (error instanceof ApiError) {
+        if (error.fieldErrors) {
+          const nextFieldErrors: RegisterFieldErrors = {}
+          const usernameErr = error.fieldErrors.Username?.[0] ?? error.fieldErrors.username?.[0]
+          const emailErr = error.fieldErrors.Email?.[0] ?? error.fieldErrors.email?.[0]
+          const passwordErr = error.fieldErrors.Password?.[0] ?? error.fieldErrors.password?.[0]
+          if (usernameErr) nextFieldErrors.username = usernameErr
+          if (emailErr) nextFieldErrors.email = emailErr
+          if (passwordErr) nextFieldErrors.password = passwordErr
+          if (Object.keys(nextFieldErrors).length > 0) {
+            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }))
+          }
+        }
         setApiError(error.message)
       } else {
         setApiError('Unable to create account. Please try again.')
@@ -199,7 +211,9 @@ export function RegisterPage() {
                   name="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
-                  placeholder="At least 6 characters"
+                  minLength={12}
+                  maxLength={100}
+                  placeholder="At least 12 characters"
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value)
@@ -232,7 +246,7 @@ export function RegisterPage() {
                 </p>
               ) : (
                 <p id="register-password-hint" className="font-mono text-[11px] text-zinc-400">
-                  Minimum 6 characters
+                  Minimum 12 characters (max 100)
                 </p>
               )}
             </div>

@@ -9,6 +9,12 @@ import {
   normalizeNotification,
   type AppNotificationDto,
 } from '@/api/notificationsApi'
+import {
+  ARTICLES_CHANGED_EVENT,
+  CHAT_UNREAD_CHANGED_EVENT,
+  emitWorkspaceEvent,
+  FRIENDS_CHANGED_EVENT,
+} from '@/lib/events'
 
 export function useLiveNotifications(enabled = true) {
   const [notifications, setNotifications] = useState<AppNotificationDto[]>([])
@@ -40,6 +46,28 @@ export function useLiveNotifications(enabled = true) {
       setNotifications((previous) =>
         previous.some((notification) => notification.id === item.id) ? previous : [item, ...previous].slice(0, 50),
       )
+      if (item.type === 'chat') {
+        emitWorkspaceEvent(CHAT_UNREAD_CHANGED_EVENT)
+      } else if (item.type === 'friend-request') {
+        emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+      } else if (item.type === 'create' || item.type === 'update' || item.type === 'delete') {
+        emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+      }
+    })
+    connection.on('NewChatMessage', () => {
+      emitWorkspaceEvent(CHAT_UNREAD_CHANGED_EVENT)
+    })
+    connection.on('ArticleCreated', () => {
+      emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+    })
+    connection.on('ArticleUpdated', () => {
+      emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+    })
+    connection.on('ArticleStatusChanged', () => {
+      emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
+    })
+    connection.on('ArticleDeleted', () => {
+      emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
     })
     connection.on('NotificationRead', ({ id }: { id: number }) => {
       setNotifications((items) => items.map((item) => item.id === String(id) ? { ...item, read: true } : item))
@@ -54,6 +82,9 @@ export function useLiveNotifications(enabled = true) {
     connection.onreconnected(() => {
       if (!controller.signal.aborted) setConnectionStatus('connected')
       void refreshInbox()
+      emitWorkspaceEvent(CHAT_UNREAD_CHANGED_EVENT)
+      emitWorkspaceEvent(FRIENDS_CHANGED_EVENT)
+      emitWorkspaceEvent(ARTICLES_CHANGED_EVENT)
     })
     connection.onclose(() => {
       if (!controller.signal.aborted) setConnectionStatus('offline')
