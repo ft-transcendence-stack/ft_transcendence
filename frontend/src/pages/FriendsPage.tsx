@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertCircle,
@@ -45,7 +45,13 @@ import { useAuth } from '@/context/useAuth'
 import { useChatAndPresenceHub } from '@/hooks/useChatAndPresenceHub'
 import { cn } from '@/lib/utils'
 
-type FriendsTab = 'friends' | 'requests' | 'discover'
+const FRIENDS_TABS = [
+  { id: 'friends', label: 'All Friends' },
+  { id: 'requests', label: 'Pending Requests' },
+  { id: 'discover', label: 'Find Users' },
+] as const
+
+type FriendsTab = (typeof FRIENDS_TABS)[number]['id']
 
 function getInitials(name: string): string {
   return (
@@ -96,6 +102,8 @@ export function FriendsPage() {
   const { user } = useAuth()
   const currentUserId = user?.id
   const [activeTab, setActiveTab] = useState<FriendsTab>('friends')
+  const tabId = useId()
+  const tabButtons = useRef<Partial<Record<FriendsTab, HTMLButtonElement | null>>>({})
   const [friendFilter, setFriendFilter] = useState('')
   const [discoverQuery, setDiscoverQuery] = useState('')
   const [debouncedDiscover, setDebouncedDiscover] = useState('')
@@ -104,6 +112,36 @@ export function FriendsPage() {
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [friendToRemove, setFriendToRemove] = useState<FriendUserDto | null>(null)
+
+  function activateTab(tab: FriendsTab) {
+    setActiveTab(tab)
+    tabButtons.current[tab]?.focus()
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+
+    const last = FRIENDS_TABS.length - 1
+    let nextIndex: number
+    switch (event.key) {
+      case 'ArrowLeft':
+        nextIndex = index === 0 ? last : index - 1
+        break
+      case 'ArrowRight':
+        nextIndex = index === last ? 0 : index + 1
+        break
+      case 'Home':
+        nextIndex = 0
+        break
+      case 'End':
+        nextIndex = last
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    activateTab(FRIENDS_TABS[nextIndex].id)
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -299,32 +337,32 @@ export function FriendsPage() {
         aria-label="Friends sections"
         className="flex flex-wrap items-center gap-1 border-b border-zinc-200 pb-2 dark:border-zinc-800"
       >
-        {(
-          [
-            { id: 'friends', label: 'All Friends', count: friends.length },
-            { id: 'requests', label: 'Pending Requests', count: requests.length },
-            { id: 'discover', label: 'Find Users' },
-          ] as const
-        ).map((tab) => {
+        {FRIENDS_TABS.map((tab, index) => {
           const isActive = activeTab === tab.id
+          const count = { friends: friends.length, requests: requests.length, discover: null }[tab.id]
           return (
             <button
               key={tab.id}
+              ref={(button) => { tabButtons.current[tab.id] = button }}
+              id={`${tabId}-${tab.id}-tab`}
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => setActiveTab(tab.id)}
+              aria-controls={`${tabId}-${tab.id}-panel`}
+              tabIndex={isActive ? 0 : -1}
+              onClick={() => activateTab(tab.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
               className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-2 rounded-md px-3 text-sm transition-colors',
+                'inline-flex h-8 cursor-pointer items-center gap-2 rounded-md px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500',
                 isActive
                   ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50'
                   : 'text-zinc-600 hover:bg-zinc-100/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100',
               )}
             >
               <span>{tab.label}</span>
-              {'count' in tab && (
+              {count !== null && (
                 <span className="rounded-sm bg-zinc-200/80 px-1.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-700/80 dark:text-zinc-200">
-                  {tab.count}
+                  {count}
                 </span>
               )}
             </button>
@@ -361,8 +399,14 @@ export function FriendsPage() {
       )}
 
       {/* Tab 1: All Friends */}
-      {activeTab === 'friends' && (
-        <div className="space-y-3">
+      <div
+        id={`${tabId}-friends-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabId}-friends-tab`}
+        hidden={activeTab !== 'friends'}
+        tabIndex={0}
+        className="space-y-3"
+      >
           <div className="relative max-w-sm">
             <Search
               aria-hidden="true"
@@ -473,7 +517,7 @@ export function FriendsPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setActiveTab('discover')}
+                     onClick={() => activateTab('discover')}
                     className="mt-3"
                   >
                     <UserPlus />
@@ -483,12 +527,17 @@ export function FriendsPage() {
               </div>
             )}
           </div>
-        </div>
-      )}
+      </div>
 
       {/* Tab 2: Pending Requests */}
-      {activeTab === 'requests' && (
-        <div className="grid gap-4 lg:grid-cols-2">
+      <div
+        id={`${tabId}-requests-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabId}-requests-tab`}
+        hidden={activeTab !== 'requests'}
+        tabIndex={0}
+        className={activeTab === 'requests' ? 'grid gap-4 lg:grid-cols-2' : 'hidden'}
+      >
           {/* Incoming */}
           <div className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
             <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50 px-4 py-2 dark:border-zinc-800 dark:bg-zinc-900/60">
@@ -616,12 +665,17 @@ export function FriendsPage() {
               </p>
             )}
           </div>
-        </div>
-      )}
+      </div>
 
       {/* Tab 3: Find Users */}
-      {activeTab === 'discover' && (
-        <div className="space-y-3">
+      <div
+        id={`${tabId}-discover-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabId}-discover-tab`}
+        hidden={activeTab !== 'discover'}
+        tabIndex={0}
+        className="space-y-3"
+      >
           <div className="relative max-w-md">
             <Search
               aria-hidden="true"
@@ -739,8 +793,7 @@ export function FriendsPage() {
               </p>
             )}
           </div>
-        </div>
-      )}
+      </div>
 
       {/* Remove Friend Confirmation Dialog */}
       <Dialog

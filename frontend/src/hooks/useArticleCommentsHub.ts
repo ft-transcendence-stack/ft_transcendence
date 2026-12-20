@@ -44,7 +44,7 @@ export function useArticleCommentsHub({
     const controller = new AbortController()
     const roomId = String(articleId)
 
-    const { connection, start } = createWorkspaceHub('/hub/notifications', controller.signal)
+    const { connection, start } = createWorkspaceHub('/hub/notifications?stream=comments', controller.signal)
 
     const handleIncomingComment = (comment: CommentDto) => {
       if (comment && Number(comment.articleId) === articleId) {
@@ -82,38 +82,21 @@ export function useArticleCommentsHub({
       }
     })
 
-    connection.onreconnected(() => {
-      if (!controller.signal.aborted) {
-        setConnectionStatus('Connected')
-        void connection.invoke('JoinArticleRoom', roomId).then(() => {
-          if (!controller.signal.aborted) onReconnectedRef.current?.()
-        }).catch(() => {
-          if (!controller.signal.aborted) setConnectionStatus('Disconnected')
-        })
-      }
-    })
+    function markDisconnected() {
+      if (!controller.signal.aborted) setConnectionStatus('Disconnected')
+    }
 
-    connection.onclose(() => {
-      if (!controller.signal.aborted) {
-        setConnectionStatus('Disconnected')
-      }
-    })
+    async function joinRoom(reconnected = false) {
+      if (controller.signal.aborted) return
+      await connection.invoke('JoinArticleRoom', roomId)
+      if (controller.signal.aborted) return
+      setConnectionStatus('Connected')
+      if (reconnected) onReconnectedRef.current?.()
+    }
 
-    void start()
-      .then(async () => {
-        if (controller.signal.aborted) return
-        setConnectionStatus('Connected')
-        try {
-          await connection.invoke('JoinArticleRoom', roomId)
-        } catch {
-          // Hub may not have room handler in older versions
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setConnectionStatus('Disconnected')
-        }
-      })
+    connection.onreconnected(() => { void joinRoom(true).catch(markDisconnected) })
+    connection.onclose(markDisconnected)
+    void start().then(() => joinRoom()).catch(markDisconnected)
 
     return () => {
       controller.abort()

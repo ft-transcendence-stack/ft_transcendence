@@ -13,6 +13,8 @@ namespace OnBoardMe.Api.Hubs;
 /// </summary>
 public class NotificationHub : Hub
 {
+    public const string WorkspaceGroup = "workspace_notifications";
+
     private readonly PresenceService _presenceService;
     private readonly ILogger<NotificationHub> _logger;
     private readonly OnBoardMeDbContext _database;
@@ -27,9 +29,18 @@ public class NotificationHub : Hub
     public override async Task OnConnectedAsync()
     {
         var userId = Context.User?.GetUserId();
+        var discussionOnly = Context.GetHttpContext()?.Request.Query["stream"].ToString() == "comments";
+        if (!discussionOnly)
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, WorkspaceGroup);
+            if (userId.HasValue)
+            {
+                await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{userId.Value}");
+            }
+        }
+
         if (userId.HasValue)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{userId.Value}");
             await _presenceService.HandleConnectedAsync(userId.Value, Context.ConnectionId);
             _logger.LogInformation("Authenticated user {UserId} connected to NotificationHub: {ConnectionId}", userId.Value, Context.ConnectionId);
         }

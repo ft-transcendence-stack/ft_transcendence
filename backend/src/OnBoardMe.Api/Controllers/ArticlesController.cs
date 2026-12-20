@@ -231,7 +231,7 @@ public class ArticlesController : ControllerBase
 
         if (article.Status == ArticleStatus.Published)
         {
-            await _hubContext.Clients.All.SendAsync("ArticleDeleted", new { id }, cancellationToken);
+            await _hubContext.Clients.Group(NotificationHub.WorkspaceGroup).SendAsync("ArticleDeleted", new { id }, cancellationToken);
         }
         _logger.LogInformation("Article {ArticleId} deleted by Admin", id);
 
@@ -373,11 +373,11 @@ public class ArticlesController : ControllerBase
     {
         if (article.Status == ArticleStatus.Published)
         {
-            return _hubContext.Clients.All.SendAsync(eventName, article, cancellationToken);
+            return _hubContext.Clients.Group(NotificationHub.WorkspaceGroup).SendAsync(eventName, article, cancellationToken);
         }
 
         return wasPublished
-            ? _hubContext.Clients.All.SendAsync("ArticleDeleted", new { id = article.Id }, cancellationToken)
+            ? _hubContext.Clients.Group(NotificationHub.WorkspaceGroup).SendAsync("ArticleDeleted", new { id = article.Id }, cancellationToken)
             : Task.CompletedTask;
     }
 
