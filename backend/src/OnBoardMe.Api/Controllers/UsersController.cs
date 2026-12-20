@@ -7,6 +7,7 @@ using OnBoardMe.Api.Extensions;
 using OnBoardMe.Api.Services;
 using OnBoardMe.Core.Common;
 using OnBoardMe.Core.DTOs;
+using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Enums;
 using OnBoardMe.Core.Interfaces;
 using OnBoardMe.Infrastructure.Data;
@@ -22,11 +23,13 @@ namespace OnBoardMe.Api.Controllers;
 public class UsersController : ControllerBase
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IPasswordHasher _passwordHasher;
     private readonly ILogger<UsersController> _logger;
 
-    public UsersController(IUnitOfWork unitOfWork, ILogger<UsersController> logger)
+    public UsersController(IUnitOfWork unitOfWork, IPasswordHasher passwordHasher, ILogger<UsersController> logger)
     {
         _unitOfWork = unitOfWork;
+        _passwordHasher = passwordHasher;
         _logger = logger;
     }
 
@@ -115,6 +118,11 @@ public class UsersController : ControllerBase
             if (trimmedUsername.Length < 3 || trimmedUsername.Length > 50)
             {
                 return Problem("Username must be between 3 and 50 characters.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (InputText.ContainsNull(trimmedUsername))
+            {
+                return Problem("Username contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             if (!string.Equals(user.Username, trimmedUsername, StringComparison.OrdinalIgnoreCase))
@@ -268,6 +276,317 @@ public class UsersController : ControllerBase
             return Problem("Roles changed concurrently. Try again.", statusCode: StatusCodes.Status409Conflict);
         }
     }
+
+
+    /// <summary>
+    /// Lists users for administrators with optional username/email search, role filter and pagination.
+    /// </summary>
+    [Authorize(Roles = AppRoles.Admin)]
+    [HttpGet("admin")]
+    [ProducesResponseType(typeof(PagedResponseDto<AdminUserDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> ListUsersForAdmin(
+        [FromQuery] string? query,
+        [FromQuery] UserRole? role,
+        [FromQuery] int page,
+        [FromQuery] int pageSize,
+        [FromServices] OnBoardMeDbContext context,
+        CancellationToken cancellationToken)
+    {
+        if (role.HasValue && !Enum.IsDefined(role.Value))
+        {
+            return Problem("Invalid role filter.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (InputText.ContainsNull(query))
+        {
+            return Problem("Search query contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var safePage = page > 0 ? page : 1;
+        var safePageSize = pageSize > 0 ? Math.Min(pageSize, 50) : 10;
+        var users = context.Users.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var pattern = $"%{query.Trim()}%";
+            users = users.Where(user =>
+                EF.Functions.ILike(user.Username, pattern) || EF.Functions.ILike(user.Email, pattern));
+        }
+
+        if (role.HasValue)
+        {
+            users = users.Where(user => user.Role == role.Value);
+        }
+
+        var totalCount = await users.CountAsync(cancellationToken);
+        var rows = await users.OrderByDescending(user => user.Id)
+            .Skip((safePage - 1) * safePageSize)
+            .Take(safePageSize)
+            .Select(user => new
+            {
+                user.Id,
+                user.Username,
+                user.Email,
+                user.AvatarUrl,
+                user.Role,
+                user.IsOnline,
+                user.CreatedAtUtc,
+                ArticleCount = user.Articles.Count,
+                CommentCount = user.Comments.Count
+            })
+            .ToListAsync(cancellationToken);
+
+        var items = rows.Select(row => new AdminUserDto(
+            row.Id,
+            row.Username,
+            row.Email,
+            FileUploads.DisplayAvatar(row.AvatarUrl),
+            row.Role,
+            row.IsOnline,
+            row.CreatedAtUtc,
+            row.ArticleCount,
+            row.CommentCount)).ToList();
+
+        return Ok(PagedResponseDto<AdminUserDto>.Create(items, totalCount, safePage, safePageSize));
+    }
+
+    /// <summary>
+    /// Creates a user account with an assigned role. Restricted to Administrators.
+    /// </summary>
+    [Authorize(Roles = AppRoles.Admin)]
+    [HttpPost]
+    [ProducesResponseType(typeof(AdminUserDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateUser(
+        [FromBody] AdminCreateUserDto dto,
+        [FromServices] OnBoardMeDbContext context,
+        CancellationToken cancellationToken)
+    {
+        if (InputText.ContainsNull(dto.Username) || InputText.ContainsNull(dto.Email) || InputText.ContainsNull(dto.Password))
+        {
+            return Problem("Input contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var username = dto.Username.Trim();
+        var email = dto.Email.Trim().ToLowerInvariant();
+        if (username.Length is < 3 or > 50)
+        {
+            return Problem("Username must be between 3 and 50 characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!IsValidEmail(email))
+        {
+            return Problem("A valid email address is required.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.Password) || dto.Password.Length is < 12 or > 100)
+        {
+            return Problem("Password must be between 12 and 100 characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!Enum.IsDefined(dto.Role))
+        {
+            return Problem("Invalid role specified.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (await context.Users.AnyAsync(user => user.Email == email, cancellationToken))
+        {
+            return Problem("An account with this email address already exists.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (await context.Users.AnyAsync(user => EF.Functions.ILike(user.Username, username), cancellationToken))
+        {
+            return Problem("Username is already taken by another user.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var user = new User
+        {
+            Username = username,
+            Email = email,
+            PasswordHash = _passwordHasher.HashPassword(dto.Password),
+            Role = dto.Role,
+            IsOnline = false,
+            CreatedAtUtc = DateTime.UtcNow
+        };
+        context.Users.Add(user);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Problem("An account with this email address or username already exists.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        _logger.LogInformation("Admin {AdminId} created user {UserId} with role {Role}.",
+            User.GetUserId(), user.Id, user.Role);
+        return Created($"/api/users/{user.Id}", MapToAdminUserDto(user, 0, 0));
+    }
+
+    /// <summary>
+    /// Updates a user's username and email. Restricted to Administrators.
+    /// </summary>
+    [Authorize(Roles = AppRoles.Admin)]
+    [HttpPut("{id:int}")]
+    [ProducesResponseType(typeof(AdminUserDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateUser(
+        int id,
+        [FromBody] AdminUpdateUserDto dto,
+        [FromServices] OnBoardMeDbContext context,
+        CancellationToken cancellationToken)
+    {
+        if (InputText.ContainsNull(dto.Username) || InputText.ContainsNull(dto.Email))
+        {
+            return Problem("Input contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var username = dto.Username.Trim();
+        var email = dto.Email.Trim().ToLowerInvariant();
+        if (username.Length is < 3 or > 50)
+        {
+            return Problem("Username must be between 3 and 50 characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!IsValidEmail(email))
+        {
+            return Problem("A valid email address is required.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var user = await context.Users.FirstOrDefaultAsync(candidate => candidate.Id == id, cancellationToken);
+        if (user is null)
+        {
+            return Problem($"User with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        if (await context.Users.AnyAsync(candidate => candidate.Id != id && candidate.Email == email, cancellationToken))
+        {
+            return Problem("An account with this email address already exists.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (await context.Users.AnyAsync(candidate => candidate.Id != id && EF.Functions.ILike(candidate.Username, username), cancellationToken))
+        {
+            return Problem("Username is already taken by another user.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        user.Username = username;
+        user.Email = email;
+        user.UpdatedAtUtc = DateTime.UtcNow;
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Problem("An account with this email address or username already exists.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var articleCount = await context.Articles.CountAsync(article => article.AuthorId == id, cancellationToken);
+        var commentCount = await context.Comments.CountAsync(comment => comment.AuthorId == id, cancellationToken);
+        _logger.LogInformation("Admin {AdminId} updated user {UserId}.", User.GetUserId(), id);
+        return Ok(MapToAdminUserDto(user, articleCount, commentCount));
+    }
+
+    /// <summary>
+    /// Deletes a user and their owned content. Restricted to Administrators; self and last-admin deletion are blocked.
+    /// </summary>
+    [Authorize(Roles = AppRoles.Admin)]
+    [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteUser(
+        int id,
+        [FromServices] OnBoardMeDbContext context,
+        CancellationToken cancellationToken)
+    {
+        var currentUserId = User.GetUserId();
+        if (currentUserId is null)
+        {
+            return Problem("Authentication token is missing or invalid.", statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        if (currentUserId == id)
+        {
+            return Problem("Administrators cannot delete their own account.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        try
+        {
+            var stillAdmin = await context.Users.AnyAsync(
+                user => user.Id == currentUserId && user.Role == UserRole.Admin, cancellationToken);
+            if (!stillAdmin)
+            {
+                return Forbid();
+            }
+
+            var target = await context.Users.AsNoTracking()
+                .Where(user => user.Id == id)
+                .Select(user => new { user.Id, user.Role })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (target is null)
+            {
+                return Problem($"User with ID {id} not found.", statusCode: StatusCodes.Status404NotFound);
+            }
+
+            if (target.Role == UserRole.Admin)
+            {
+                var remainingAdmins = await context.Users.CountAsync(
+                    user => user.Role == UserRole.Admin && user.Id != id, cancellationToken);
+                if (remainingAdmins == 0)
+                {
+                    return Problem("The last administrator cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
+                }
+            }
+
+            // Remove every row that references the user before deleting the account itself.
+            await context.Comments.Where(comment => comment.AuthorId == id).ExecuteDeleteAsync(cancellationToken);
+            await context.Articles.Where(article => article.AuthorId == id).ExecuteDeleteAsync(cancellationToken);
+            await context.FileAttachments.Where(file => file.UploaderId == id).ExecuteDeleteAsync(cancellationToken);
+            await context.ChatMessages.Where(message => message.SenderId == id || message.ReceiverId == id)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context.Friendships.Where(friendship => friendship.RequesterId == id || friendship.AddresseeId == id)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context.Notifications.Where(notification => notification.UserId == id).ExecuteDeleteAsync(cancellationToken);
+            await context.ApiKeys.Where(key => key.OwnerId == id).ExecuteDeleteAsync(cancellationToken);
+            await context.ArticleImports.Where(batch => batch.UserId == id).ExecuteDeleteAsync(cancellationToken);
+            await context.Users.Where(user => user.Id == id).ExecuteDeleteAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+            _logger.LogInformation("Admin {AdminId} deleted user {TargetUserId}.", currentUserId, id);
+            return NoContent();
+        }
+        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.ForeignKeyViolation)
+        {
+            return Problem("User data changed concurrently. Try again.", statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.ForeignKeyViolation })
+        {
+            return Problem("User data changed concurrently. Try again.", statusCode: StatusCodes.Status409Conflict);
+        }
+    }
+
+    private static bool IsValidEmail(string email) =>
+        email.Length <= 256 &&
+        System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^\s@]+@[^\s@]+\.[^\s@]+$");
+
+    private static AdminUserDto MapToAdminUserDto(User user, int articleCount, int commentCount) =>
+        new(user.Id, user.Username, user.Email, FileUploads.DisplayAvatar(user.AvatarUrl), user.Role,
+            user.IsOnline, user.CreatedAtUtc, articleCount, commentCount);
 
     private static bool IsValidAvatarUrl(string url)
     {

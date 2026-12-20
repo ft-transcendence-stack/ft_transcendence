@@ -1,6 +1,7 @@
 FROM postgres:15-alpine
 
-COPY --chmod=755 backup.sh /usr/local/bin/database-backup
-COPY --chmod=755 schedule.sh /usr/local/bin/schedule-backups
+COPY backup.sh /usr/local/bin/database-backup
+COPY schedule.sh /usr/local/bin/schedule-backups
+RUN chmod 755 /usr/local/bin/database-backup /usr/local/bin/schedule-backups
 
 ENTRYPOINT ["schedule-backups"]

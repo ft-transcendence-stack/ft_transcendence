@@ -33,12 +33,37 @@ public class HealthController : ControllerBase
         [FromServices] OnBoardMeDbContext context,
         CancellationToken cancellationToken)
     {
-        if (!await context.Database.CanConnectAsync(cancellationToken))
+        // Bound the readiness probe so a dead database can never hang the status page.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        var connectTask = context.Database.CanConnectAsync(timeout.Token);
+        var finished = await Task.WhenAny(
+            connectTask,
+            Task.Delay(TimeSpan.FromMilliseconds(1500), cancellationToken));
+        if (finished != connectTask)
         {
+            timeout.Cancel();
+            _ = connectTask.ContinueWith(
+                task => _ = task.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default);
             return Problem("PostgreSQL is unavailable.", statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        return Get();
+        try
+        {
+            if (await connectTask)
+            {
+                return Get();
+            }
+        }
+        catch (Exception)
+        {
+            // Any connection, timeout or cancellation failure maps to a 503 readiness response.
+        }
+
+        return Problem("PostgreSQL is unavailable.", statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 }
 

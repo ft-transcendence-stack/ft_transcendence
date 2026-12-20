@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OnBoardMe.Api.Services;
+using OnBoardMe.Core.Common;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Enums;
@@ -51,7 +52,7 @@ public class AuthController : ControllerBase
             return Problem("Username must be at least 3 characters long.", statusCode: StatusCodes.Status400BadRequest);
         }
 
-        if (string.IsNullOrWhiteSpace(dto.Email) || !dto.Email.Contains('@'))
+        if (string.IsNullOrWhiteSpace(dto.Email) || !IsValidEmail(dto.Email.Trim()))
         {
             return Problem("A valid email address is required.", statusCode: StatusCodes.Status400BadRequest);
         }
@@ -59,6 +60,11 @@ public class AuthController : ControllerBase
         if (string.IsNullOrWhiteSpace(dto.Password) || dto.Password.Length < 12)
         {
             return Problem("Password must be at least 12 characters long.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (InputText.ContainsNull(dto.Username) || InputText.ContainsNull(dto.Email) || InputText.ContainsNull(dto.Password))
+        {
+            return Problem("Input contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         var normalizedEmail = dto.Email.Trim().ToLowerInvariant();
@@ -125,6 +131,11 @@ public class AuthController : ControllerBase
             return Problem("Email and password are required.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        if (InputText.ContainsNull(dto.Email) || InputText.ContainsNull(dto.Password))
+        {
+            return Problem("Input contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
         var user = await _unitOfWork.Users.GetByEmailAsync(dto.Email.Trim(), cancellationToken);
         if (user is null || !_passwordHasher.VerifyPassword(dto.Password, user.PasswordHash))
         {
@@ -179,5 +190,8 @@ public class AuthController : ControllerBase
 
         return Ok(response);
     }
-}
 
+    private static bool IsValidEmail(string email) =>
+        email.Length <= 256 &&
+        System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^\s@]+@[^\s@]+\.[^\s@]+$");
+}

@@ -9,7 +9,7 @@ public sealed record JwtSigningSettings(SymmetricSecurityKey SigningKey, string 
     {
         var secret = configuration["JWT_SECRET_KEY"] ?? configuration["JwtSettings:SecretKey"];
         if (string.IsNullOrWhiteSpace(secret) || Encoding.UTF8.GetByteCount(secret) < 32 ||
-            secret == "ReplaceThisWithATwentyFourByteSecretString!")
+            secret.Distinct().Count() < 8)
         {
             throw new InvalidOperationException("Configure JWT_SECRET_KEY with a random secret of at least 32 bytes.");
         }

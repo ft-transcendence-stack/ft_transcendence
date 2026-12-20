@@ -1,18 +1,22 @@
-# Use a lightweight Node.js image
-FROM node:22-alpine
-
-# Set the working directory
+# Build stage: compile the production single-page application
+FROM node:22-alpine AS build
 WORKDIR /app
 
-# Copy dependency files and install
 COPY package*.json ./
 RUN npm ci
 
-# Copy the rest of the application
 COPY . .
+RUN npm run build
 
-# Expose port 3000
+# Runtime stage: serve the production bundle with Vite preview (SPA fallback included)
+FROM node:22-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=build /app/package*.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/vite.config.ts ./
+
 EXPOSE 3000
-
-# Start the Vite development server
-CMD ["npm", "run", "dev"]
+CMD ["./node_modules/.bin/vite", "preview", "--host", "0.0.0.0", "--port", "3000"]

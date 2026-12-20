@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using OnBoardMe.Api.Hubs;
+using OnBoardMe.Core.Common;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
 using OnBoardMe.Core.Enums;
@@ -58,6 +59,11 @@ public class ChatDispatchService
         if (trimmedContent.Length == 0 || trimmedContent.Length > 4000)
         {
             return new ChatSendResult(false, StatusCodes.Status400BadRequest, "Message content must be between 1 and 4000 characters.", null);
+        }
+
+        if (InputText.ContainsNull(trimmedContent))
+        {
+            return new ChatSendResult(false, StatusCodes.Status400BadRequest, "Message content contains invalid characters.", null);
         }
 
         using var permit = _sendLimiter.AttemptAcquire(senderId);

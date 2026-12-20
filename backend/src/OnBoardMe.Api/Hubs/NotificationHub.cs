@@ -11,6 +11,7 @@ namespace OnBoardMe.Api.Hubs;
 /// <summary>
 /// SignalR hub providing real-time event broadcasting for articles, live comments, online presence, and notifications.
 /// </summary>
+[Authorize]
 public class NotificationHub : Hub
 {
     public const string WorkspaceGroup = "workspace_notifications";

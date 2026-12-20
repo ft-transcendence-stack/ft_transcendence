@@ -14,6 +14,7 @@ using OnBoardMe.Api.Hubs;
 using OnBoardMe.Api.Middleware;
 using OnBoardMe.Api.OpenApi;
 using OnBoardMe.Api.Services;
+using OnBoardMe.Core.Common;
 using OnBoardMe.Core.Enums;
 using OnBoardMe.Core.Interfaces;
 using OnBoardMe.Infrastructure;
@@ -65,7 +66,7 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress,
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 10,
+            PermitLimit = 30,
             Window = TimeSpan.FromMinutes(1)
         }));
     options.AddConcurrencyLimiter("uploads", settings => settings.PermitLimit = 4);
@@ -230,6 +231,21 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
         c.RoutePrefix = "swagger";
     });
 }
+
+app.Use(async (context, next) =>
+{
+    foreach (var value in context.Request.Query.SelectMany(pair => pair.Value))
+    {
+        if (InputText.ContainsNull(value))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await ApiRequestSecurity.WriteProblemAsync(context);
+            return;
+        }
+    }
+
+    await next(context);
+});
 
 app.UseRouting();
 app.UseCors("AllowFrontend");

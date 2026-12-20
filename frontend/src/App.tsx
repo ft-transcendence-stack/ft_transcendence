@@ -5,6 +5,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { useAuth } from '@/context/useAuth'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { AdminUsersPage } from '@/pages/AdminUsersPage'
 import { ApiKeysPage } from '@/pages/ApiKeysPage'
 import { ArticleEditorPage } from '@/pages/ArticleEditorPage'
 import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
@@ -30,12 +31,29 @@ function SessionLoadingScreen() {
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth()
+  const location = useLocation()
 
   if (isLoading) {
     return <SessionLoadingScreen />
   }
 
   if (isAuthenticated) {
+    const from = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from
+    const target = from?.pathname ? `${from.pathname}${from.search ?? ''}` : '/articles'
+    return <Navigate to={target} replace />
+  }
+
+  return <>{children}</>
+}
+
+function AdminOnlyRoute({ children }: { children: React.ReactNode }) {
+  const { user, isLoading } = useAuth()
+
+  if (isLoading) {
+    return <SessionLoadingScreen />
+  }
+
+  if (user?.role !== 'Admin') {
     return <Navigate to="/articles" replace />
   }
 
@@ -107,6 +125,14 @@ export function App() {
             <Route path="/friends" element={<FriendsPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/import-export" element={<ImportExportPage />} />
+            <Route
+              path="/admin/users"
+              element={
+                <AdminOnlyRoute>
+                  <AdminUsersPage />
+                </AdminOnlyRoute>
+              }
+            />
             <Route path="/api-keys" element={<ApiKeysPage />} />
             <Route path="/health" element={<SystemHealthPage />} />
           </Route>

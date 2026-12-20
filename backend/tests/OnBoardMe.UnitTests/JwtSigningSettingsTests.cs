@@ -10,7 +10,7 @@ public class JwtSigningSettingsTests
     [Theory]
     [InlineData(null)]
     [InlineData("too short")]
-    [InlineData("ReplaceThisWithATwentyFourByteSecretString!")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     public void RejectsMissingOrUnsafeEnvironmentSecrets(string? secret)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
