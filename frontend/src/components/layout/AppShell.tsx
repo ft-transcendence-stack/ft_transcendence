@@ -21,6 +21,7 @@ import {
   Settings2,
   Sun,
   Trash2,
+  UserCog,
   UserPlus,
   Users,
   X,
@@ -163,6 +164,7 @@ function deriveBreadcrumbs(
   if (pathname === '/chat') return ['Direct Chat']
   if (pathname === '/friends') return ['Friends']
   if (pathname === '/profile') return ['Profile Settings']
+  if (pathname === '/admin/users') return ['User Management']
   if (pathname === '/import-export') return ['Import / Export']
   if (pathname === '/api-keys') return ['Public API Keys']
   if (pathname === '/health') return ['System Health']
@@ -384,7 +386,10 @@ function SidebarContents({
             : undefined,
       },
       ...(isAdmin
-        ? [{ label: 'Import / Export', to: '/import-export', icon: ArrowLeftRight }]
+        ? [
+            { label: 'User Management', to: '/admin/users', icon: UserCog },
+            { label: 'Import / Export', to: '/import-export', icon: ArrowLeftRight },
+          ]
         : []),
       { label: 'Public API Keys', to: '/api-keys', icon: KeyRound },
       { label: 'System Health', to: '/health', icon: Activity },
@@ -928,7 +933,7 @@ export function AppShell({
               <Search />
             </Button>
             {isAdmin && (
-              <Button size="sm" className="gap-1.5" onClick={handleCreateArticle}>
+              <Button size="sm" className="gap-1.5" onClick={handleCreateArticle} aria-label="New Article">
                 <FilePlus2 />
                 <span className="hidden sm:inline">New Article</span>
               </Button>

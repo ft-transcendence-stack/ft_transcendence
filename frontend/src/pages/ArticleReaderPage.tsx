@@ -226,6 +226,7 @@ export function ArticleReaderPage() {
 
   const currentUserId = user?.id ?? 0
   const isAdmin = user?.role === 'Admin'
+  const isModerator = user?.role === 'Moderator'
 
   // Deduplicated SignalR comment merge handlers
   const handleSignalRCommentCreated = useCallback(
@@ -432,6 +433,7 @@ export function ArticleReaderPage() {
       connectionStatus={connectionStatus}
       currentUserId={currentUserId}
       isAdmin={isAdmin}
+      isModerator={isModerator}
       onClose={() => setCommentsOpen(false)}
       onRetry={() => setCommentsRetryNonce((n) => n + 1)}
       onCreateComment={handleCreateComment}

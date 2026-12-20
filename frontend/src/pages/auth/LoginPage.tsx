@@ -45,8 +45,12 @@ export function LoginPage() {
   const { login } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const redirectPath =
-    (location.state as { from?: { pathname?: string } } | null)?.from?.pathname ?? '/articles'
+  const from = (location.state as {
+    from?: { pathname?: string; search?: string; hash?: string }
+  } | null)?.from
+  const redirectPath = from?.pathname
+    ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}`
+    : '/articles'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

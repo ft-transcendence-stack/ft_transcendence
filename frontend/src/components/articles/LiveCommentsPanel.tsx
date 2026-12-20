@@ -28,6 +28,7 @@ interface LiveCommentsPanelProps {
   connectionStatus: SignalRConnectionStatus
   currentUserId: number
   isAdmin: boolean
+  isModerator: boolean
   onClose: () => void
   onRetry: () => void
   onCreateComment: (content: string) => Promise<void>
@@ -114,6 +115,7 @@ export function LiveCommentsPanel({
   connectionStatus,
   currentUserId,
   isAdmin,
+  isModerator,
   onClose,
   onRetry,
   onCreateComment,
@@ -274,7 +276,8 @@ export function LiveCommentsPanel({
         ) : comments.length > 0 ? (
           <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
             {comments.map((comment) => {
-              const canModify = isAdmin || comment.authorId === currentUserId
+              const canEditComment = isAdmin || comment.authorId === currentUserId
+              const canDeleteComment = isAdmin || isModerator || comment.authorId === currentUserId
               const isEditing = editingId === comment.id
               const isDeleting = deletingId === comment.id
 
@@ -309,27 +312,31 @@ export function LiveCommentsPanel({
                       </div>
                     </div>
 
-                    {canModify && !isEditing && (
+                    {(canEditComment || canDeleteComment) && !isEditing && (
                       <div className="flex shrink-0 items-center gap-0.5">
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => startEditing(comment)}
-                          aria-label="Edit comment"
-                          className="text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                        >
-                          <Pencil />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          disabled={isDeleting}
-                          onClick={() => handleDelete(comment.id)}
-                          aria-label="Delete comment"
-                          className="text-zinc-400 hover:text-destructive"
-                        >
-                          {isDeleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
-                        </Button>
+                        {canEditComment && (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() => startEditing(comment)}
+                            aria-label="Edit comment"
+                            className="text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                          >
+                            <Pencil />
+                          </Button>
+                        )}
+                        {canDeleteComment && (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            disabled={isDeleting}
+                            onClick={() => handleDelete(comment.id)}
+                            aria-label="Delete comment"
+                            className="text-zinc-400 hover:text-destructive"
+                          >
+                            {isDeleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>

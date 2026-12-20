@@ -1,0 +1,17 @@
+{
+  "name": "onboardme-acceptance",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Subject-driven acceptance and regression suite for OnBoardme (ft_transcendence v21.2)",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report",
+    "install-browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.0.0"
+  }
+}

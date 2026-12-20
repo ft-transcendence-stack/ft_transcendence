@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OnBoardMe.Api.Extensions;
 using OnBoardMe.Api.Services;
+using OnBoardMe.Core.Common;
 using OnBoardMe.Core.DTOs;
 using OnBoardMe.Core.Entities;
 using OnBoardMe.Infrastructure.Data;
@@ -39,6 +40,11 @@ public sealed class ApiKeysController(OnBoardMeDbContext database) : ControllerB
         {
             return Problem("Provide a key name and a quota between 1 and 600 requests per minute.",
                 statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (InputText.ContainsNull(name))
+        {
+            return Problem("Key name contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

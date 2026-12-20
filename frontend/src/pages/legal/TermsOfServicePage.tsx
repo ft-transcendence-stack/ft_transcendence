@@ -72,8 +72,9 @@ export function TermsOfServicePage() {
         </h2>
         <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
           Articles, comments, and attachments published to the workspace remain the property of your
-          organization or their respective authors. Administrators and Moderators may edit, archive,
-          or remove articles and attachments to maintain documentation accuracy and security hygiene.
+          organization or their respective authors. Administrators may edit, archive, or delete any
+          article, comment, attachment, or account, and assign workspace roles. Moderators may remove
+          comments on published articles to keep discussions constructive and compliant.
         </p>
       </section>
 
@@ -85,7 +86,7 @@ export function TermsOfServicePage() {
         </h2>
         <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
           Programmatic access via Public API keys (<code className="font-mono text-xs">X-API-Key</code>)
-          is subject to per-key sliding-window rate limits (default{' '}
+          is subject to per-key fixed-window rate limits (default{' '}
           <code className="font-mono text-xs">60 req/min</code>). Keys suspected of compromise must
           be revoked immediately from the Public API Keys page. Uploaded article attachments (max{' '}
           <code className="font-mono text-xs">10 MB</code>), profile avatars (max{' '}

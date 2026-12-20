@@ -59,3 +59,45 @@ public record UpdateUserRoleDto(
     [Required]
     UserRole Role
 );
+
+/// <summary>
+/// Data Transfer Object for administrator user-management listings.
+/// </summary>
+public record AdminUserDto(
+    int Id,
+    string Username,
+    string Email,
+    string? AvatarUrl,
+    UserRole Role,
+    bool IsOnline,
+    DateTime CreatedAtUtc,
+    int ArticleCount,
+    int CommentCount
+);
+
+/// <summary>
+/// Data Transfer Object for an administrator creating a user account.
+/// </summary>
+public record AdminCreateUserDto(
+    [Required, MinLength(3), MaxLength(50)]
+    string Username,
+
+    [Required, EmailAddress, MaxLength(256)]
+    string Email,
+
+    [Required, MinLength(12), MaxLength(100)]
+    string Password,
+
+    UserRole Role = UserRole.Member
+);
+
+/// <summary>
+/// Data Transfer Object for an administrator editing a user's identity fields.
+/// </summary>
+public record AdminUpdateUserDto(
+    [Required, MinLength(3), MaxLength(50)]
+    string Username,
+
+    [Required, EmailAddress, MaxLength(256)]
+    string Email
+);

@@ -28,8 +28,8 @@ test('Nginx serves the React entry point, readiness and the OpenAPI contract', a
   assert.match(page.headers.get('content-type'), /text\/html/)
   const html = await page.text()
   assert.match(html, /id="root"/)
-  const script = html.match(/<script[^>]+src="([^"]+main\.tsx[^"]*)"/)?.[1]
-  assert.ok(script, 'Expected the frontend entry module')
+  const script = html.match(/<script[^>]+src="([^"]+\.js)"/)?.[1]
+  assert.ok(script, 'Expected the built frontend entry script')
   const entry = await request(script)
   assert.match(entry.headers.get('content-type'), /javascript/)
   assert.equal((await (await request('/api/health/ready')).json()).status, 'Healthy')

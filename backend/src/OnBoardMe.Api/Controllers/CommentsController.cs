@@ -82,6 +82,11 @@ public class CommentsController : ControllerBase
             return Problem("Comment content cannot be empty.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        if (InputText.ContainsNull(dto.Content))
+        {
+            return Problem("Comment contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
         var article = await _unitOfWork.Articles.GetByIdAsync(articleId, cancellationToken);
         if (article is null)
         {
@@ -144,6 +149,11 @@ public class CommentsController : ControllerBase
             return Problem("Comment content cannot be empty.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        if (InputText.ContainsNull(dto.Content))
+        {
+            return Problem("Comment contains invalid characters.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
         comment.Content = dto.Content.Trim();
         comment.UpdatedAtUtc = DateTime.UtcNow;
 
@@ -175,7 +185,7 @@ public class CommentsController : ControllerBase
         }
 
         var currentUserId = User.GetUserId();
-        if (!await CanManageCommentAsync(comment, currentUserId, cancellationToken))
+        if (!await CanDeleteCommentAsync(comment, currentUserId, cancellationToken))
         {
             return Forbid();
         }
@@ -194,6 +204,19 @@ public class CommentsController : ControllerBase
     {
         var isAdmin = User.IsInRole(AppRoles.Admin);
         if (!isAdmin && comment.AuthorId != userId)
+        {
+            return false;
+        }
+
+        var article = await _unitOfWork.Articles.GetByIdAsync(comment.ArticleId, cancellationToken);
+        return article is not null && ArticleAccess.CanRead(article, userId, isAdmin);
+    }
+
+    private async Task<bool> CanDeleteCommentAsync(Comment comment, int? userId, CancellationToken cancellationToken)
+    {
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        var isModerator = User.IsInRole(AppRoles.Moderator);
+        if (!isAdmin && !isModerator && comment.AuthorId != userId)
         {
             return false;
         }

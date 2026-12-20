@@ -6,8 +6,10 @@ namespace OnBoardMe.Core.Common;
 public static class AppRoles
 {
     public const string Admin = "Admin";
+    public const string Moderator = "Moderator";
     public const string Member = "Member";
 
     public const string AdminOrMember = "Admin,Member";
+    public const string AdminOrModerator = "Admin,Moderator";
 }
 
