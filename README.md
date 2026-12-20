@@ -9,11 +9,11 @@ Transcendence project. It gives a team one place to publish technical documentat
 information quickly, discuss topics with teammates, and manage a living knowledge base.
 
 The project was renamed from its original proposal name **LearnHub** to **OnBoardme** during
-development (commit `62c9421`). The two PDF files at the repository root
-(`LearnHub_Transcendence_Project_Proposal.pdf` and
-`LearnHub_Transcendence_Task_Breakdown-1.pdf`) are the original planning documents kept for
-history — the project idea, task breakdown and work/structure division were created by Mohammad
-Salim (`msalim`). All code, containers, database names and UI use **OnBoardme**.
+development (commit `62c9421`). The two original planning documents are kept under `docs/`
+(`docs/LearnHub_Transcendence_Project_Proposal.pdf` and
+`docs/LearnHub_Transcendence_Task_Breakdown-1.pdf`) for history — the project idea, task
+breakdown and work/structure division were created by Mohammad Salim (`msalim`). All code,
+containers, database names and UI use **OnBoardme**.
 
 ### Key features
 
@@ -297,9 +297,9 @@ member can explain the project and their areas of ownership.
   through a pull request before the next dependency is started.
 - **Task tracking:** project idea, backlog, acceptance criteria, structure and work division were
   defined by Mohammad Salim (`msalim`) in the proposal and task breakdown documents
-  (`LearnHub_Transcendence_Project_Proposal.pdf`,
-  `LearnHub_Transcendence_Task_Breakdown-1.pdf`); work was tracked with task-ID prefixed commits
-  and branches plus GitHub pull requests (#1–#6, all merged into `main`).
+  (`docs/LearnHub_Transcendence_Project_Proposal.pdf`,
+  `docs/LearnHub_Transcendence_Task_Breakdown-1.pdf`); work was tracked with task-ID prefixed
+  commits and branches plus GitHub pull requests (#1–#6, all merged into `main`).
 - **Code review:** important changes were integrated through pull requests reviewed/merged by
   another member; backend/frontend contract changes are reflected in Swagger/OpenAPI first.
 - **Tools:** Git + GitHub (repository, branches, pull requests), Docker Compose for reproducible
@@ -450,9 +450,8 @@ chat is covered by the User interaction major. The bonus permissions module does
 ├── nginx/                  # TLS reverse proxy configuration and local certificate script
 ├── postgres-backup/        # scheduled pg_dump backup container scripts
 ├── qa/                     # subject-driven Playwright acceptance suite and report
+├── docs/                   # original LearnHub proposal and task breakdown PDFs (historical)
 ├── docker-compose.yml      # full stack orchestration (single command)
 ├── .env.example            # environment template (no real secrets)
-├── README.md               # this document
-├── LearnHub_Transcendence_Project_Proposal.pdf      # original planning artifact
-└── LearnHub_Transcendence_Task_Breakdown-1.pdf      # original backlog artifact
+└── README.md               # this document
 ```

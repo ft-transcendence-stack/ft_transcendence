@@ -48,7 +48,18 @@ test.describe('Health checks, status page, automated backups and disaster recove
     } finally {
       compose(['start', '--wait', '--wait-timeout', '30', 'backend'], 45_000)
     }
-    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    // The 30-second auto-refresh may already have recovered the page while the API came back,
+    // removing the error alert's Retry button before the click. Trigger a refresh when still in
+    // error and always wait for the recovered status instead of depending on one exact control.
+    const retry = page.getByRole('button', { name: 'Retry', exact: true })
+    if (await retry.isVisible().catch(() => false)) {
+      await retry.click({ timeout: 2000 }).catch(() => undefined)
+    } else {
+      await page
+        .getByRole('button', { name: 'Refresh Status' })
+        .click({ timeout: 2000 })
+        .catch(() => undefined)
+    }
     await headingBlock.getByText('Healthy', { exact: true }).waitFor({ timeout: 15_000 })
     await sidebar.getByLabel('Health status: Healthy').waitFor()
     await expect(page.getByText('Health probe failed')).toHaveCount(0)
