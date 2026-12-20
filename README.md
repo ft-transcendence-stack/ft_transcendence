@@ -162,7 +162,9 @@ Pass the current JWT through the client's `accessTokenFactory`. On initial start
 | Hub | Client calls | Server events |
 |---|---|---|
 | `/hub/chat` | `SendMessage(userId, content)`, `MarkAsRead(userId)`, `SendTypingIndicator(userId, isTyping)` | `ReceiveMessage` (message DTO), `MessagesRead` (reader, partner, count, time), `UserTyping` (user and state), `UserOnline` / `UserOffline` (user, state, time) |
-| `/hub/notifications` | `JoinArticleRoom(articleId)` and `LeaveArticleRoom(articleId)` take an ID as a string. `GetOnlineFriends()` returns online friend IDs. | `CommentAdded` / `CommentUpdated` (comment DTO), `CommentDeleted` (ID and article ID), `ArticleCreated` / `ArticleUpdated` / `ArticleStatusChanged` (public article DTO), `ArticleDeleted` (ID), `UserOnline` / `UserOffline`, `NewChatMessage` (message DTO) |
+| `/hub/notifications` | `JoinArticleRoom(articleId)` and `LeaveArticleRoom(articleId)` take an ID as a string. `GetOnlineFriends()` returns online friend IDs. | `CommentAdded` / `CommentUpdated` (comment DTO), `CommentDeleted` (ID and article ID), `ArticleCreated` / `ArticleUpdated` / `ArticleStatusChanged` (public article DTO), `ArticleDeleted` (ID), `NewChatMessage` (message DTO) |
+
+Connections to either hub count toward online presence. Only `/hub/chat` delivers the live `UserOnline` and `UserOffline` events.
 
 The inbox at `/api/notifications` persists activity with the database change. Public catalog and article changes notify all accounts; private article changes notify the author and administrators. Comments and attachments notify the affected article participants, friend activity notifies the affected participants, and messages, account changes, and key changes notify the affected account. Inbox messages omit private content and key material. `/hub/notifications` emits `NotificationReceived`, `NotificationRead`, `AllNotificationsRead`, and `NotificationDeleted` to the affected user's connections. Treat notification IDs as unique and reload the inbox after reconnect.
 

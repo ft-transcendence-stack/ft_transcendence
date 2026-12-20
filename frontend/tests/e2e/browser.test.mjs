@@ -285,6 +285,17 @@ test('an author saves a draft, an admin publishes it, and a reader finds it thro
   }, admin)
 
   await withPage(async page => {
+    const unhandledEvents = []
+    const commentSockets = []
+    page.on('console', message => {
+      if (message.type() === 'warning' && /No client method/.test(message.text())) {
+        unhandledEvents.push(message.text())
+      }
+    })
+    await page.routeWebSocket(url => url.pathname === '/hub/notifications' && url.searchParams.get('stream') === 'comments', socket => {
+      commentSockets.push(socket)
+      socket.connectToServer()
+    })
     await visit(page, '/articles')
     await page.getByText(title, { exact: true }).waitFor()
     const [results] = await Promise.all([
@@ -301,6 +312,31 @@ test('an author saves a draft, an admin publishes it, and a reader finds it thro
     await page.getByText(content, { exact: true }).waitFor()
 
     const discussion = page.getByRole('complementary', { name: 'Live Discussion' }).filter({ visible: true }).first()
+    await discussion.getByText('Live', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /unread notifications/ }).click()
+    await request('/api/articles', {
+      method: 'POST', status: 201, token: admin.token,
+      body: { title: 'Separate workspace broadcast', content: 'The reader is already in another article.', categoryId: category.id, status: 1 },
+    })
+    await page.getByRole('button', { name: /Article created/ }).waitFor()
+    await page.keyboard.press('Escape')
+    assert.deepEqual(unhandledEvents, [], 'A comment-only connection must not receive workspace events')
+    assert.equal(commentSockets.length, 1)
+
+    const renegotiate = page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return url.pathname === '/hub/notifications/negotiate' && url.searchParams.get('stream') === 'comments'
+    })
+    await commentSockets[0].close({ code: 1011, reason: 'Simulated discussion disconnect' })
+    assert.equal((await renegotiate).status(), 200)
+    await discussion.getByText('Live', { exact: true }).waitFor()
+    assert.equal(commentSockets.length, 2)
+    await request(`/api/articles/${draft.id}/comments`, {
+      method: 'POST', status: 201, token: author.token, body: { content: 'Live comment after reconnect' },
+    })
+    await discussion.getByText('Live comment after reconnect', { exact: true }).waitFor()
+    assert.deepEqual(unhandledEvents, [])
+
     await discussion.getByRole('textbox', { name: 'New comment' }).fill('Persisted Chromium comment')
     const comment = await submitForResponse(page, `/api/articles/${draft.id}/comments`, 'POST', () =>
       discussion.getByRole('button', { name: 'Post', exact: true }).click())
@@ -345,7 +381,14 @@ test('a member accepts a friend request and replies from the chat page', async (
   })).json()
 
   await withPage(async page => {
+    const presenceWarnings = []
+    page.on('console', message => {
+      if (message.type() === 'warning' && /No client method with the name 'user(?:online|offline)'/i.test(message.text())) {
+        presenceWarnings.push(message.text())
+      }
+    })
     await visit(page, '/friends')
+    await page.getByText('LIVE', { exact: true }).waitFor()
     await page.getByRole('tab', { name: /Pending Requests/ }).click()
     const accepted = await submitForResponse(page, `/api/friends/requests/${incoming.requestId}/accept`, 'POST', () =>
       page.getByRole('button', { name: 'Accept', exact: true }).click())
@@ -367,6 +410,15 @@ test('a member accepts a friend request and replies from the chat page', async (
       await friend.getByText('Offline', { exact: true }).waitFor()
     }, sender)
 
+    for (let reconnect = 0; reconnect < 2; reconnect++) {
+      await withPage(async senderPage => {
+        // The sender only opens the notifications hub here; presence must still reach the friend's chat hub.
+        await visit(senderPage, '/articles')
+        await friend.getByText('Online', { exact: true }).waitFor()
+      }, sender)
+      await friend.getByText('Offline', { exact: true }).waitFor()
+    }
+
     await request(`/api/chat/messages/${receiver.id}`, {
       method: 'POST', status: 201, token: sender.token, body: { content: 'Incoming chat fixture' },
     })
@@ -378,7 +430,41 @@ test('a member accepts a friend request and replies from the chat page', async (
     assert.equal(sent.status(), 201)
     const history = await (await request(`/api/chat/messages/${receiver.id}`, { token: sender.token })).json()
     assert.ok(history.items.some(item => item.content === 'Reply from Chromium'))
+    assert.deepEqual(presenceWarnings, [], 'Live presence should not send events to an unsubscribed hub')
   }, receiver)
+})
+
+test('Friends tabs support keyboard navigation, wraparound and linked panels', async () => {
+  await withPage(async page => {
+    await visit(page, '/friends')
+    const tabs = page.getByRole('tablist', { name: 'Friends sections' })
+    const assertActive = async name => {
+      const tab = tabs.getByRole('tab', { name, selected: true })
+      assert.equal(await tab.getAttribute('tabindex'), '0')
+      assert.ok(await tab.evaluate(element => element.ownerDocument.activeElement === element))
+      assert.equal(await page.getByRole('tabpanel', { name }).getAttribute('id'), await tab.getAttribute('aria-controls'))
+      assert.equal(await tabs.locator('[role="tab"][tabindex="0"]').count(), 1)
+    }
+
+    await tabs.getByRole('tab', { name: /All Friends/ }).focus()
+    await page.keyboard.press('ArrowRight')
+    await assertActive(/Pending Requests/)
+    await page.keyboard.press('End')
+    await assertActive('Find Users')
+    await page.keyboard.press('ArrowRight')
+    await assertActive(/All Friends/)
+    await page.keyboard.press('ArrowLeft')
+    await assertActive('Find Users')
+    await page.keyboard.press('Home')
+    await assertActive(/All Friends/)
+    await page.keyboard.press('Tab')
+    assert.ok(await page.getByRole('tabpanel', { name: /All Friends/ }).evaluate(element =>
+      element.contains(element.ownerDocument.activeElement)))
+    const shortcut = page.getByRole('button', { name: 'Find Users', exact: true })
+    await shortcut.focus()
+    await page.keyboard.press('Enter')
+    await assertActive('Find Users')
+  }, await getHubTestAccount())
 })
 
 test('profile edits persist and the default avatar cannot be removed', async () => {

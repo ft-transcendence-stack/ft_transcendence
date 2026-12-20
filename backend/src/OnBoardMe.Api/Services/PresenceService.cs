@@ -5,26 +5,23 @@ using OnBoardMe.Core.Interfaces;
 namespace OnBoardMe.Api.Services;
 
 /// <summary>
-/// Coordinates real-time user presence updates across SignalR hubs, PostgreSQL state, and friend notifications.
+/// Tracks connections across SignalR hubs and broadcasts presence changes to friends on the chat hub.
 /// </summary>
 public class PresenceService
 {
     private readonly IPresenceTracker _presenceTracker;
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IHubContext<NotificationHub> _notificationHub;
     private readonly IHubContext<ChatHub> _chatHub;
     private readonly ILogger<PresenceService> _logger;
 
     public PresenceService(
         IPresenceTracker presenceTracker,
         IUnitOfWork unitOfWork,
-        IHubContext<NotificationHub> notificationHub,
         IHubContext<ChatHub> chatHub,
         ILogger<PresenceService> logger)
     {
         _presenceTracker = presenceTracker;
         _unitOfWork = unitOfWork;
-        _notificationHub = notificationHub;
         _chatHub = chatHub;
         _logger = logger;
     }
@@ -105,20 +102,12 @@ public class PresenceService
         var eventName = isOnline ? "UserOnline" : "UserOffline";
         var payload = new { userId, isOnline, timestampUtc = DateTime.UtcNow };
 
-        var notificationGroups = friendships
-            .Select(f => $"user_{(f.RequesterId == userId ? f.AddresseeId : f.RequesterId)}")
-            .Distinct()
-            .ToList();
-
         var chatGroups = friendships
             .Select(f => $"chat_user_{(f.RequesterId == userId ? f.AddresseeId : f.RequesterId)}")
             .Distinct()
             .ToList();
 
-        await Task.WhenAll(
-            _notificationHub.Clients.Groups(notificationGroups).SendAsync(eventName, payload),
-            _chatHub.Clients.Groups(chatGroups).SendAsync(eventName, payload)
-        );
+        await _chatHub.Clients.Groups(chatGroups).SendAsync(eventName, payload);
     }
 }
 
