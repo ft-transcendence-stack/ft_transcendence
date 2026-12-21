@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
-const baseURL = process.env.QA_BASE_URL ?? 'https://localhost'
+const baseURL = process.env.QA_BASE_URL ?? 'https://localhost:8443'
 
 /**
  * Subject-driven acceptance suite for OnBoardme (ft_transcendence v21.2).

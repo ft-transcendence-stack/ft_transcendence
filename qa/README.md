@@ -1,7 +1,7 @@
 # OnBoardme acceptance suite (ft_transcendence v21.2)
 
 Subject-driven black-box acceptance suite for OnBoardme. It drives the real deployed Docker
-Compose stack at `https://localhost` with Chromium through Playwright, clicking real UI and
+Compose stack at `https://localhost:8443` with Chromium through Playwright, clicking real UI and
 running multi-user browser contexts, and also checks the HTTP API, database integrity, backups
 and authorization boundaries.
 
@@ -29,7 +29,7 @@ Useful variants:
 npx playwright test --reporter=list        # console-only output
 npx playwright test tests/03-knowledge-base.spec.ts
 npx playwright show-report                 # open the HTML report after a run
-QA_BASE_URL=https://localhost npx playwright test
+QA_BASE_URL=https://localhost:8443 npx playwright test
 ```
 
 The suite expects the default Compose project started from the repository root (it promotes a

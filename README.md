@@ -67,7 +67,7 @@ docker compose up --build -d --wait
 
 This builds and starts PostgreSQL, the ASP.NET Core API, the React production frontend served by
 Vite preview, the Nginx TLS reverse proxy and the scheduled backup service. Open
-<https://localhost>.
+<https://localhost:8443> (set `HTTPS_PORT` in `.env` to use another unprivileged port).
 
 On first startup Nginx generates a self-signed certificate for `localhost`, `127.0.0.1` and `::1`
 (stored in the `proxy_tls` Docker volume). Export and trust it in your browser or OS:
@@ -148,7 +148,8 @@ development database.
 
 ### TLS, secrets and API notes
 
-- Browser-to-backend traffic is always HTTPS through Nginx on port 443; only the proxy publishes a
+- Browser-to-backend traffic is always HTTPS through Nginx (port 443 inside the container, published
+  on host port `${HTTPS_PORT:-8443}` so it works under rootless Docker); only the proxy publishes a
   host port. Internal container-to-container traffic stays on the private Compose network.
 - Export the certificate with `docker compose cp proxy:/etc/nginx/tls/localhost.crt ./localhost.crt`.
 - In Development, Swagger UI is at `/swagger/` and OpenAPI JSON at `/swagger/v1/swagger.json`.

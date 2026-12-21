@@ -117,7 +117,7 @@ test.describe('Security, validation, integrity and concurrent multi-user actions
       expect(apiResponse.headers()['x-content-type-options']).toBe('nosniff')
       expect(JSON.stringify(apiResponse.headers())).not.toContain('nginx/')
 
-      // Plain HTTP is not served; the only public entrypoint is TLS on 443.
+      // Plain HTTP is not served; the only public entrypoint is TLS through the proxy.
       await expect(fetch('http://localhost/', { signal: AbortSignal.timeout(3000) })).rejects.toBeTruthy()
     } finally {
       await dispose()

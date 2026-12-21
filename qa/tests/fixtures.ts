@@ -16,7 +16,7 @@ import type { AccountName, QaAccount, QaState } from '../global-setup'
 const qaDir = path.dirname(fileURLToPath(import.meta.url))
 const stateDir = path.resolve(qaDir, '..', '.state')
 
-export const BASE_URL = process.env.QA_BASE_URL ?? 'https://localhost'
+export const BASE_URL = process.env.QA_BASE_URL ?? 'https://localhost:8443'
 
 export function loadState(): QaState {
   return JSON.parse(readFileSync(path.join(stateDir, 'accounts.json'), 'utf8')) as QaState

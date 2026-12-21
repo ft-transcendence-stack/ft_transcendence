@@ -1,0 +1,13 @@
+# Enforce LF line endings on all text files so scripts, Dockerfiles, and
+# config files work consistently on Linux, macOS, and Windows checkouts.
+* text=auto eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary

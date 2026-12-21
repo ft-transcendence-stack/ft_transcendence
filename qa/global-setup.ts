@@ -9,7 +9,7 @@ const qaDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(qaDir, '..')
 const stateDir = path.join(qaDir, '.state')
 
-export const BASE_URL = process.env.QA_BASE_URL ?? 'https://localhost'
+export const BASE_URL = process.env.QA_BASE_URL ?? 'https://localhost:8443'
 export const ACCOUNT_NAMES = ['admin', 'author', 'reader', 'peer', 'keyOwner'] as const
 export type AccountName = (typeof ACCOUNT_NAMES)[number]
 

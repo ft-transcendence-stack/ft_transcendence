@@ -4,7 +4,7 @@
 - **Subject:** ft_transcendence v21.2 (42 curriculum) + peer-evaluation guide checklist
 - **Repository:** `ft-transcendence-stack/ft_transcendence` — OnBoardme
 - **Baseline commit:** `e40d544` (main before this audit; all fixes below are on top)
-- **Stack under test:** `docker compose up --build -d --wait` → Nginx TLS on `https://localhost`,
+- **Stack under test:** `docker compose up --build -d --wait` → Nginx TLS on `https://localhost:8443`,
   React production build, ASP.NET Core 10 API, PostgreSQL 15, SignalR, backup service
 
 ## Result summary
@@ -138,7 +138,7 @@ modules (9–10) plus the bonus Major (12) provide 4 bonus points beyond the min
   and do not affect submitted repository content, but could be deleted/closed for full hygiene.
 - **Submission environment:** the evaluator must copy `.env.example` → `.env` and fill
   `POSTGRES_PASSWORD` / `JWT_SECRET_KEY` as instructed in README; `docker compose up --build -d --wait`
-  then starts everything on `https://localhost`.
+  then starts everything on `https://localhost:8443`.
 - **Auth rate limit (30/min/IP)** intentionally remains as brute-force protection; if an evaluator
   triggers it during rapid re-registration, waiting for the `Retry-After` window resolves it.
 - The pre-existing proposal PDFs retain the historical name **LearnHub**; the README explains the
