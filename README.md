@@ -65,6 +65,21 @@ From the repository root:
 docker compose up --build -d --wait
 ```
 
+Or use the root `Makefile` (see `make help`):
+
+```sh
+make            # create .env with generated secrets if missing, then build and start
+make up         # same as above
+make down       # stop and remove containers (keeps volumes)
+make logs       # follow service logs
+make test       # backend + frontend unit tests
+make check      # unit tests + frontend lint + production build
+make test-smoke # smoke checks against the running stack
+make test-qa    # Playwright acceptance suite against the running stack
+make test-all   # every unit, smoke, acceptance and isolated suite (slow)
+make fclean     # remove containers, volumes, build artifacts and node_modules
+```
+
 This builds and starts PostgreSQL, the ASP.NET Core API, the React production frontend served by
 Vite preview, the Nginx TLS reverse proxy and the scheduled backup service. Open
 <https://localhost:8443> (set `HTTPS_PORT` in `.env` to use another unprivileged port).
